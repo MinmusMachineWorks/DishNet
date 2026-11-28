@@ -8,9 +8,17 @@ using UnityEngine;
 namespace DishNet.Modules
 {
     /// <summary>
-    /// An antenna the player turns on and off. RemoteTech's module name and config keys, so RT's
-    /// part configs work unchanged (docs/DESIGN.md §6, layer 1). Omnis only for now: the dish
-    /// keys are read and shown but don't make links yet.
+    /// An antenna that's on or off. RemoteTech's module name and config keys, so RT's part configs
+    /// work unchanged (docs/DESIGN.md §6, layer 1). Omnis only for now: the dish keys are read and
+    /// shown but don't make links yet.
+    /// <para>
+    /// On a part with stock's <c>ModuleDeployableAntenna</c>, stock's module is the switch: the
+    /// antenna is on while it's extending or extended, and broken while it's broken. Stock's
+    /// Extend and Retract buttons, actions, fairing check, wind breakage and EVA repair all apply,
+    /// and this module adds the power draw, the range and the status. <c>MaxQ</c> is read but
+    /// unused. On any other part this module has its own Activate and Deactivate, and moves a
+    /// <c>ModuleAnimateGeneric</c> named by <c>DeployFxModules</c> to match.
+    /// </para>
     /// </summary>
     [KSPModule("#DishNet_Antenna")]
     public class ModuleRTAntenna : PartModule, IContractObjectiveModule, IResourceConsumer
@@ -38,17 +46,43 @@ namespace DishNet.Modules
         /// <summary>Indices of the part's animation modules this antenna drives (RT's <c>DeployFxModules</c>).</summary>
         public int[] DeployFxIndices;
 
+        /// <summary>Animation modules moved frame by frame (<c>ModuleAnimateGeneric</c>, on RemoteTech's own parts).</summary>
         private readonly List<IScalarModule> _deployFx = new List<IScalarModule>();
+        /// <summary>Stock deployables (<c>ModuleDeployableAntenna</c>), whose state is the antenna's on, off and broken.</summary>
+        private readonly List<ModuleDeployablePart> _deployables = new List<ModuleDeployablePart>();
         private List<PartResourceDefinition> _consumed;
+        /// <summary>The part's science transmitter, whose progress the status shows while it sends.</summary>
+        private ModuleDataTransmitter _transmitter;
         private Coroutine _animating;
 
-        /// <summary>The omni range now, in meters: 0 when broken, off or unpowered.</summary>
-        public double Omni => IsRTBroken ? 0.0 : (IsRTActive && IsRTPowered ? Mode1OmniRange : Mode0OmniRange);
+        /// <summary>The omni range now, in meters: 0 when broken, off, unpowered, or not yet extended.</summary>
+        public double Omni => IsRTBroken ? 0.0 : (IsRTActive && IsRTPowered && Extended ? Mode1OmniRange : Mode0OmniRange);
+
+        /// <summary>
+        /// Every stock deployable on the antenna is fully extended (true with none). A stock antenna
+        /// works only once it's out, and stays in if it's shielded (a fairing or bay).
+        /// </summary>
+        public bool Extended
+        {
+            get
+            {
+                foreach (ModuleDeployablePart d in _deployables)
+                    if (d.deployState != ModuleDeployablePart.DeployState.EXTENDED) return false;
+                return true;
+            }
+        }
+
+        /// <summary>Stock's module switches this antenna (see the class summary).</summary>
+        private bool StockSwitched => _deployables.Count > 0;
 
         /// <summary>EC per second while on.</summary>
         public double Consumption => IsRTBroken || !IsRTActive ? 0.0 : EnergyCost;
 
-        /// <summary>The omni an unloaded vessel's antenna has, from its saved state.</summary>
+        /// <summary>
+        /// The omni an unloaded vessel's antenna has, from its saved state. On a stock-switched
+        /// antenna, <c>IsRTActive</c> was saved from stock's state, so an antenna saved on and
+        /// powered counts as out.
+        /// </summary>
         public double OmniUnloaded(ProtoPartModuleSnapshot snapshot)
         {
             bool active = IsRTActive, powered = IsRTPowered, broken = IsRTBroken;
@@ -63,8 +97,8 @@ namespace DishNet.Modules
             return active && powered ? Mode1OmniRange : Mode0OmniRange;
         }
 
-        /// <summary>Whether the antenna is on and powered, so its part's transmitter may send science.</summary>
-        public bool CanTransmitScience => !IsRTBroken && IsRTActive && IsRTPowered;
+        /// <summary>Whether the antenna is on, powered and out, so its part's transmitter may send science.</summary>
+        public bool CanTransmitScience => !IsRTBroken && IsRTActive && IsRTPowered && Extended;
 
         public override void OnLoad(ConfigNode node)
         {
@@ -107,25 +141,30 @@ namespace DishNet.Modules
             Actions[nameof(ActionToggle)].guiName = Localizer.Format("#DishNet_Toggle");
             Fields[nameof(GUI_OmniRange)].guiActive = Mode1OmniRange > 0f;
             Fields[nameof(GUI_EnergyReq)].guiActive = EnergyCost > 0f;
+            ModuleDishNetTransmitter.JoinGroup(this, buttons: false);
+            _transmitter = part.FindModuleImplementing<ModuleDataTransmitter>();
             FindDeployFx();
-            SetState(IsRTActive);
+            if (StockSwitched)
+            {
+                FollowStock();
+                UpdateControls();
+            }
+            else
+            {
+                SetState(IsRTActive);
+            }
         }
 
-        /// <summary>Turns the antenna on or off and runs its deploy animation to match.</summary>
+        /// <summary>
+        /// Turns the antenna on or off and runs its deploy animation to match. On a stock-switched
+        /// antenna it does nothing: stock's Extend and Retract do this.
+        /// </summary>
         public void SetState(bool on)
         {
+            if (StockSwitched) return;
             IsRTActive = on && !IsRTBroken;
-            bool canOpen = !IsRTActive && !IsRTBroken;
-            bool canClose = IsRTActive && !IsRTBroken && !IsNonRetractable;
-            Events[nameof(EventOpen)].guiActive = Events[nameof(EventOpen)].active = canOpen;
-            Events[nameof(EventClose)].guiActive = Events[nameof(EventClose)].active = canClose;
-            Events[nameof(EventEditorOpen)].guiActiveEditor = canOpen;
-            Events[nameof(EventEditorClose)].guiActiveEditor = IsRTActive && !IsRTBroken;
-            Events[nameof(OverrideOpen)].guiActiveUnfocused = canOpen;
-            Events[nameof(OverrideClose)].guiActiveUnfocused = canClose;
-            Actions[nameof(ActionClose)].active = Actions[nameof(ActionToggle)].active = !IsRTBroken && !IsNonRetractable;
-            Actions[nameof(ActionOpen)].active = !IsRTBroken;
             if (!HighLogic.LoadedSceneIsFlight) IsRTPowered = IsRTActive;
+            UpdateControls();
             UpdateGui();
             if (_deployFx.Count > 0)
             {
@@ -134,12 +173,30 @@ namespace DishNet.Modules
             }
         }
 
+        /// <summary>Shows the buttons and actions that apply now; none on a stock-switched antenna.</summary>
+        private void UpdateControls()
+        {
+            bool own = !StockSwitched;
+            bool canOpen = own && !IsRTActive && !IsRTBroken;
+            bool canClose = own && IsRTActive && !IsRTBroken && !IsNonRetractable;
+            Events[nameof(EventOpen)].guiActive = Events[nameof(EventOpen)].active = canOpen;
+            Events[nameof(EventClose)].guiActive = Events[nameof(EventClose)].active = canClose;
+            Events[nameof(EventEditorOpen)].guiActiveEditor = canOpen;
+            Events[nameof(EventEditorClose)].guiActiveEditor = own && IsRTActive && !IsRTBroken;
+            Events[nameof(OverrideOpen)].guiActiveUnfocused = canOpen;
+            Events[nameof(OverrideClose)].guiActiveUnfocused = canClose;
+            Actions[nameof(ActionClose)].active = Actions[nameof(ActionToggle)].active = own && !IsRTBroken && !IsNonRetractable;
+            Actions[nameof(ActionOpen)].active = own && !IsRTBroken;
+        }
+
         private bool Animating
         {
             get
             {
                 foreach (IScalarModule fx in _deployFx)
                     if (fx.IsMoving()) return true;
+                foreach (ModuleDeployablePart d in _deployables)
+                    if (d.IsMoving()) return true;
                 return false;
             }
         }
@@ -174,6 +231,11 @@ namespace DishNet.Modules
             if (IsRTActive) EventClose(); else EventOpen();
         }
 
+        public void Update()
+        {
+            if (StockSwitched && FollowStock()) UpdateGui();
+        }
+
         /// <summary>RemoteTech's constant draw: an active antenna takes EnergyCost EC/s, and is unpowered below 90% of it.</summary>
         public void FixedUpdate()
         {
@@ -195,10 +257,38 @@ namespace DishNet.Modules
             UpdateGui();
         }
 
+        /// <summary>
+        /// Takes on and broken from stock's module: on while every deployable is extending or
+        /// extended, broken while any is broken (by wind, or a failure mod). An engineer's repair
+        /// leaves it retracted, so off. Returns whether anything changed. The saved
+        /// <c>IsRTActive</c> and <c>IsRTBroken</c> then serve unloaded vessels.
+        /// </summary>
+        private bool FollowStock()
+        {
+            bool broken = false, on = true;
+            foreach (ModuleDeployablePart d in _deployables)
+            {
+                ModuleDeployablePart.DeployState st = d.deployState;
+                if (st == ModuleDeployablePart.DeployState.BROKEN) broken = true;
+                if (st != ModuleDeployablePart.DeployState.EXTENDED && st != ModuleDeployablePart.DeployState.EXTENDING) on = false;
+            }
+            on &= !broken;
+            if (broken == IsRTBroken && on == IsRTActive) return false;
+            if (broken != IsRTBroken && HighLogic.LoadedSceneIsFlight)
+                Log.Info($"{part.partInfo?.title} on {vessel?.vesselName}: {(broken ? "broken" : "repaired")}");
+            IsRTBroken = broken;
+            IsRTActive = on;
+            if (!HighLogic.LoadedSceneIsFlight) IsRTPowered = IsRTActive;
+            return true;
+        }
+
         private void UpdateGui()
         {
-            GUI_Status = IsRTBroken ? Localizer.Format("#DishNet_Status_Broken")
+            GUI_Status = _transmitter != null && _transmitter.IsBusy() ? _transmitter.statusText
+                : IsRTBroken ? Localizer.Format("#DishNet_Status_Broken")
                 : !IsRTActive ? Localizer.Format("#DishNet_Status_Off")
+                : Animating ? Localizer.Format("#DishNet_Status_Moving")
+                : !Extended ? Localizer.Format("#DishNet_Status_Stowed")
                 : HighLogic.LoadedSceneIsFlight && !IsRTPowered ? Localizer.Format("#DishNet_Status_NoPower")
                 : Localizer.Format("#DishNet_Status_On");
             GUI_OmniRange = Format.Distance(HighLogic.LoadedSceneIsFlight ? Omni : (IsRTActive ? Mode1OmniRange : Mode0OmniRange));
@@ -224,10 +314,17 @@ namespace DishNet.Modules
         public string GetContractObjectiveType() => "Antenna";
         public bool CheckContractObjectiveValidity() => true;
 
-        /// <summary>The animation modules named by <c>DeployFxModules</c>, by index (RemoteTech took every scalar module on the part).</summary>
+        /// <summary>
+        /// The animation modules named by <c>DeployFxModules</c>, by index (RemoteTech took every
+        /// scalar module on the part). A stock deployable keeps its own buttons and actions, in
+        /// stock's place under the part-menu section; only its status line is hidden, since this
+        /// module's status covers it. Any other module's buttons and actions are hidden, so this
+        /// module is the only thing that moves it.
+        /// </summary>
         private void FindDeployFx()
         {
             _deployFx.Clear();
+            _deployables.Clear();
             if (DeployFxIndices == null) return;
             foreach (int i in DeployFxIndices)
             {
@@ -236,12 +333,23 @@ namespace DishNet.Modules
                     Log.Warn($"{part.partInfo?.name}: DeployFxModules index {i} isn't an animation module");
                     continue;
                 }
-                fx.SetUIRead(false);
-                fx.SetUIWrite(false);
-                _deployFx.Add(fx);
+                if (fx is ModuleDeployablePart deployable)
+                {
+                    // Stock's own OnStart shows the status line from showStatus, so clear both.
+                    deployable.showStatus = false;
+                    deployable.Fields["status"].guiActive = deployable.Fields["status"].guiActiveEditor = false;
+                    _deployables.Add(deployable);
+                }
+                else
+                {
+                    fx.SetUIRead(false);
+                    fx.SetUIWrite(false);
+                    _deployFx.Add(fx);
+                }
             }
         }
 
+        /// <summary>Moves the antenna's animations to <paramref name="target"/> (0 in, 1 out), a step each frame.</summary>
         private IEnumerator Animate(float target)
         {
             while (true)

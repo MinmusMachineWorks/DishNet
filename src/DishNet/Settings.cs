@@ -12,14 +12,16 @@ namespace DishNet
     }
 
     /// <summary>
-    /// DishNet's difficulty settings, in the same section as stock CommNet's.
+    /// DishNet's difficulty settings, on a tab of their own. Stock's Advanced tab already has
+    /// three columns (its own, CommNet's and LightLag's); KSP pages a tab with more than three,
+    /// but draws every page at once, which breaks the window (docs/DESIGN.md §13).
     /// </summary>
     public class DishNetParams : GameParameters.CustomParameterNode
     {
-        public override string Title => Localizer.Format("#DishNet_Settings_Title");
-        public override string DisplaySection => Localizer.Format("#autoLoc_6002170"); // stock CommNet's section
-        public override string Section => "Advanced";
-        public override int SectionOrder => 3;
+        public override string Title => Localizer.Format("#DishNet_Settings_Network");
+        public override string DisplaySection => Localizer.Format("#DishNet_Settings_Title");
+        public override string Section => "DishNet";
+        public override int SectionOrder => 1;
         public override GameParameters.GameMode GameMode => GameParameters.GameMode.ANY;
         public override bool HasPresets => false;
 

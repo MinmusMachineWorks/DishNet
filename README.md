@@ -8,7 +8,7 @@ RemoteTech's simple comms rules for KSP 1.12, built on CommNet: antennas with fi
 
 - **Links:** two vessels link when they're closer than the shorter of their two omni ranges and in line of sight (stock's occlusion). Every antenna relays. Stock's plasma blackout still applies.
 - **Signal strength:** full out to a quarter of the link's range, then falling to 0 at the range. It sets the signal bars and stock's science bonus; whether a link exists depends only on range and sight.
-- **Antennas:** RemoteTech's stock-part values and its own parts (Reflectron DP-10, Communotron 32 and the rest). An antenna draws its EC every second it's on, and stops working below 90% of that. Probe cores have a short omni (3 km on most) once Unmanned Tech is researched. Launch clamps give 5 km.
+- **Antennas:** RemoteTech's stock-part values and its own parts (Reflectron DP-10, Communotron 32 and the rest). An antenna draws its EC every second it's on, and stops working below 90% of that. Probe cores have a short omni (3 km on most) once Unmanned Tech is researched. Launch clamps give 5 km. A stock antenna that folds out is switched by stock's Extend and Retract (buttons, action groups, EVA) and works once it's fully out: shielded by a fairing or bay it stays in, and extended too fast in atmosphere it breaks as in stock, until an engineer repairs it on EVA. Antennas with nothing to fold out have DishNet's Activate and Deactivate. The part menu's Communication section shows the antenna's status (with the transmitter's progress while it sends), range and power use beside the transmit buttons, with the on/off button just under it; stock's antenna rating is hidden, since DishNet doesn't use it.
 - **Ground stations:** every stock station (the KSC, plus the extra ones if "Enable Extra Groundstations" is on). Range by Tracking Station level: 4 Mm, then 75 Mm. At the top level, Mission Control (the KSC, or the station nearest a pack's space center) gets deep-space range: 250 Gm, or twice the largest planetary apoapsis if that's more.
 - **Control:** stock's rules. A crewed pod controls the vessel, and stock's control points (pilots, multi-hop) work. A part with RemoteTech's command-station flag (the RC-L01) is a control source with 2 pilots aboard.
 - **Science** needs a working DishNet antenna on the transmitting part (on and powered, or an unlocked probe-core omni) and a path that ends at a ground station, as in stock.
@@ -16,7 +16,7 @@ RemoteTech's simple comms rules for KSP 1.12, built on CommNet: antennas with fi
 
 ## Settings
 
-In the difficulty settings, CommNet section, under DishNet:
+In the difficulty settings, on the DishNet tab:
 
 | Setting | Default | What it does |
 |---|---|---|

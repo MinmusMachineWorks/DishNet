@@ -35,7 +35,7 @@ Read these before changing anything:
 - Comments describe the code as it is, not its history ("was", "used to", "now").
 - If you find docs that are already wrong, fix them or flag them.
 - **Licensing isn't a constraint.** These mods are for the owner's own use. Code and configs from RemoteTech, RealAntennas or any other mod can be reused when that's the simplest route.
-- **Don't install DishNet into the owner's KSP** unless asked: it conflicts with RealAntennas, which is installed.
+- **DishNet is installed in the owner's KSP for testing** (RealAntennas is removed there). Copy `GameData/DishNet` into it only when asked to test a build.
 
 ## Repo layout
 
@@ -43,7 +43,7 @@ Read these before changing anything:
 src/DishNet/                     DishNet.dll
   DishNetPatcher.cs              main menu: removes stock's CommNetVessel module and stock's CommNetScenario
   DishNetScenario.cs             CommNetScenario subclass: adds the network and stock's map UI, sets the range model, hooks LightLag
-  Settings.cs                    DishNetParams ("Commands from"), in stock CommNet's section
+  Settings.cs                    DishNetParams ("Commands from"), on its own DishNet tab
   Config.cs                      DISHNET_SETTINGS from GameData/DishNet/DishNet.cfg
   Format.cs, Log.cs              part-menu formatting, [DishNet]-prefixed logging
   Network/DishNetNetwork.cs      CommNetNetwork subclass that builds a DishNetwork
@@ -56,7 +56,7 @@ src/DishNet/                     DishNet.dll
   Modules/ModuleRTAntenna.cs     RemoteTech's switchable antenna (omnis in D0)
   Modules/ModuleRTAntennaPassive.cs   always-on omni behind a tech
   Modules/ModuleSPU.cs           ModuleSPU (command-station keys) and ModuleSPUPassive (marker)
-  Modules/ModuleDishNetTransmitter.cs stock's transmitter, added from TRANSMITTER blocks
+  Modules/ModuleDishNetTransmitter.cs stock's transmitter on every DishNet-antenna part; the shared part-menu section
   Integration/LightLagHook.cs    gives LightLag the command path, by reflection
 GameData/DishNet/                packaging root (Plugins/ and DishNet.version are build outputs, gitignored)
   DishNet.cfg                    DISHNET_SETTINGS

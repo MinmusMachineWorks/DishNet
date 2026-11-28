@@ -35,6 +35,7 @@ namespace DishNet.Modules
         public override void OnStart(StartState state)
         {
             GUI_OmniRange = Format.Distance(Omni);
+            ModuleDishNetTransmitter.JoinGroup(this, buttons: false);
         }
 
         public override string GetInfo()
