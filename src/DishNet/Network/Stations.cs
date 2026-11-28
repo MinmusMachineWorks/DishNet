@@ -14,6 +14,22 @@ namespace DishNet.Network
     public static class Stations
     {
         private static readonly Dictionary<string, double> Ranges = new Dictionary<string, double>();
+        private static readonly Dictionary<string, string> DisplayNames = new Dictionary<string, string>();
+        private static readonly Dictionary<Guid, string> ById = new Dictionary<Guid, string>();
+        private static readonly List<string> NameList = new List<string>();
+
+        /// <summary>The stations' node names, Mission Control first, then by name. Empty before the network starts.</summary>
+        public static IReadOnlyList<string> Names => NameList;
+
+        /// <summary>Whether a station of this node name is in the scene.</summary>
+        public static bool Has(string name) => name != null && Ranges.ContainsKey(name);
+
+        /// <summary>The station a dish target's Guid names (<see cref="DishTarget.StationId"/>), or null.</summary>
+        public static string ByGuid(Guid id) => ById.TryGetValue(id, out string name) ? name : null;
+
+        /// <summary>The station's name as the game shows it.</summary>
+        public static string DisplayName(string name) =>
+            DisplayNames.TryGetValue(name, out string shown) && !string.IsNullOrEmpty(shown) ? KSP.Localization.Localizer.Format(shown) : name;
 
         /// <summary>The name of the station that gets the deep-space range: the KSC, or the one nearest the space center.</summary>
         public static string MissionControl { get; private set; }
@@ -32,6 +48,9 @@ namespace DishNet.Network
         public static void Refresh()
         {
             Ranges.Clear();
+            DisplayNames.Clear();
+            ById.Clear();
+            NameList.Clear();
             CommNetHome[] homes = UnityEngine.Object.FindObjectsOfType<CommNetHome>();
             MissionControl = PickMissionControl(homes);
             int level = TrackingStationLevel();
@@ -41,7 +60,11 @@ namespace DishNet.Network
             {
                 if (string.IsNullOrEmpty(home.nodeName)) continue;
                 Ranges[home.nodeName] = home.nodeName == MissionControl ? mission : other;
+                DisplayNames[home.nodeName] = home.displaynodeName;
             }
+            NameList.AddRange(Ranges.Keys);
+            NameList.Sort((a, b) => a == MissionControl ? -1 : b == MissionControl ? 1 : string.CompareOrdinal(DisplayName(a), DisplayName(b)));
+            foreach (string name in NameList) ById[DishTarget.StationId(name)] = name;
             Log.Info($"stations: {Ranges.Count}, Tracking Station level {level}, Mission Control {MissionControl ?? "none"} at {mission:E3} m, others {other:E3} m");
         }
 

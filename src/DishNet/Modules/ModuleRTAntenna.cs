@@ -2,15 +2,16 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Text;
+using DishNet.Network;
 using KSP.Localization;
 using UnityEngine;
 
 namespace DishNet.Modules
 {
     /// <summary>
-    /// An antenna that's on or off. RemoteTech's module name and config keys, so RT's part configs
-    /// work unchanged (docs/DESIGN.md §6, layer 1). Omnis only for now: the dish keys are read and
-    /// shown but don't make links yet.
+    /// An antenna that's on or off: an omni, or a dish with a cone and a target set from the part
+    /// menu (docs/DESIGN.md §3, §4). RemoteTech's module name and config keys, so RT's part
+    /// configs work unchanged (§6, layer 1).
     /// <para>
     /// On a part with stock's <c>ModuleDeployableAntenna</c>, stock's module is the switch: the
     /// antenna is on while it's extending or extended, and broken while it's broken. Stock's
@@ -36,11 +37,12 @@ namespace DishNet.Modules
         [KSPField(isPersistant = true)] public bool IsRTPowered = false;
         [KSPField(isPersistant = true)] public bool IsRTBroken = false;
         [KSPField(isPersistant = true)] public bool IsNonRetractable = false;
-        /// <summary>The dish target, kept as RemoteTech saves it (a Guid string).</summary>
-        [KSPField(isPersistant = true)] public string RTAntennaTarget = Guid.Empty.ToString();
+        /// <summary>The dish target, kept as RemoteTech saves it (a Guid string, <see cref="DishTarget"/>); empty is the home body.</summary>
+        [KSPField(isPersistant = true)] public string RTAntennaTarget = "";
 
         [KSPField(guiName = "#DishNet_Status", guiActive = true)] public string GUI_Status = "";
         [KSPField(guiName = "#DishNet_OmniRange", guiActive = true)] public string GUI_OmniRange = "";
+        [KSPField(guiName = "#DishNet_DishRange", guiActive = true)] public string GUI_DishRange = "";
         [KSPField(guiName = "#DishNet_EnergyReq", guiActive = true)] public string GUI_EnergyReq = "";
 
         /// <summary>Indices of the part's animation modules this antenna drives (RT's <c>DeployFxModules</c>).</summary>
@@ -57,6 +59,18 @@ namespace DishNet.Modules
 
         /// <summary>The omni range now, in meters: 0 when broken, off, unpowered, or not yet extended.</summary>
         public double Omni => IsRTBroken ? 0.0 : (IsRTActive && IsRTPowered && Extended ? Mode1OmniRange : Mode0OmniRange);
+
+        /// <summary>Whether this antenna is a dish (RemoteTech: a <c>Mode1DishRange</c> is set).</summary>
+        public bool IsDish => Mode1DishRange > 0f;
+
+        /// <summary>The dish range now, in meters: 0 when broken, off, unpowered, not yet extended, or not a dish.</summary>
+        public double Dish => IsRTBroken ? 0.0 : Math.Max(0.0, IsRTActive && IsRTPowered && Extended ? Mode1DishRange : Mode0DishRange);
+
+        /// <summary>Cosine of half the cone.</summary>
+        public double CosHalfAngle => Math.Cos(DishAngle * 0.5 * Math.PI / 180.0);
+
+        /// <summary>The dish's target.</summary>
+        public DishTarget Target => DishTarget.Parse(RTAntennaTarget);
 
         /// <summary>
         /// Every stock deployable on the antenna is fully extended (true with none). A stock antenna
@@ -95,6 +109,29 @@ namespace DishNet.Modules
             }
             if (broken) return 0.0;
             return active && powered ? Mode1OmniRange : Mode0OmniRange;
+        }
+
+        /// <summary>The dish range an unloaded vessel's antenna has, from its saved state, as <see cref="OmniUnloaded"/>.</summary>
+        public double DishUnloaded(ProtoPartModuleSnapshot snapshot)
+        {
+            bool active = IsRTActive, powered = IsRTPowered, broken = IsRTBroken;
+            ConfigNode values = snapshot?.moduleValues;
+            if (values != null)
+            {
+                values.TryGetValue("IsRTActive", ref active);
+                values.TryGetValue("IsRTPowered", ref powered);
+                values.TryGetValue("IsRTBroken", ref broken);
+            }
+            if (broken) return 0.0;
+            return Math.Max(0.0, active && powered ? Mode1DishRange : Mode0DishRange);
+        }
+
+        /// <summary>The target an unloaded vessel's dish has, from its saved state.</summary>
+        public DishTarget TargetUnloaded(ProtoPartModuleSnapshot snapshot)
+        {
+            string saved = RTAntennaTarget;
+            snapshot?.moduleValues?.TryGetValue("RTAntennaTarget", ref saved);
+            return DishTarget.Parse(saved);
         }
 
         /// <summary>Whether the antenna is on, powered and out, so its part's transmitter may send science.</summary>
@@ -140,6 +177,10 @@ namespace DishNet.Modules
             Actions[nameof(ActionClose)].guiName = Localizer.Format("#DishNet_Deactivate");
             Actions[nameof(ActionToggle)].guiName = Localizer.Format("#DishNet_Toggle");
             Fields[nameof(GUI_OmniRange)].guiActive = Mode1OmniRange > 0f;
+            Fields[nameof(GUI_DishRange)].guiActive = IsDish;
+            Events[nameof(EventTarget)].guiActive = Events[nameof(EventTarget)].guiActiveEditor = IsDish;
+            if (IsDish && string.IsNullOrEmpty(RTAntennaTarget)) RTAntennaTarget = DishTarget.Home.ToString();
+            UpdateTargetName();
             Fields[nameof(GUI_EnergyReq)].guiActive = EnergyCost > 0f;
             ModuleDishNetTransmitter.JoinGroup(this, buttons: false);
             _transmitter = part.FindModuleImplementing<ModuleDataTransmitter>();
@@ -200,6 +241,29 @@ namespace DishNet.Modules
                 return false;
             }
         }
+
+        /// <summary>
+        /// Moves the dish to the next target (§4, "Picking a target"). A plain event, so LightLag
+        /// delays it and saves it with its queue.
+        /// </summary>
+        [KSPEvent(guiActive = true, guiActiveEditor = true, guiName = "#DishNet_Target")]
+        public void EventTarget()
+        {
+            List<DishTarget> all = DishTarget.All(vessel != null ? vessel.id : Guid.Empty);
+            Guid current = Target.Id;
+            int index = all.FindIndex(t => t.Id == current);
+            SetTarget(all[(index + 1) % all.Count].ToString());
+        }
+
+        /// <summary>Sets the dish's target from its saved form (a Guid string, <see cref="DishTarget"/>).</summary>
+        public void SetTarget(string target)
+        {
+            RTAntennaTarget = target ?? "";
+            UpdateTargetName();
+        }
+
+        private void UpdateTargetName() =>
+            Events[nameof(EventTarget)].guiName = Localizer.Format("#DishNet_TargetIs", Target.DisplayName);
 
         [KSPEvent(guiActive = true, guiName = "#DishNet_Activate")]
         public void EventOpen() { if (!Animating) SetState(true); }
@@ -292,6 +356,7 @@ namespace DishNet.Modules
                 : HighLogic.LoadedSceneIsFlight && !IsRTPowered ? Localizer.Format("#DishNet_Status_NoPower")
                 : Localizer.Format("#DishNet_Status_On");
             GUI_OmniRange = Format.Distance(HighLogic.LoadedSceneIsFlight ? Omni : (IsRTActive ? Mode1OmniRange : Mode0OmniRange));
+            GUI_DishRange = Format.Distance(HighLogic.LoadedSceneIsFlight ? Dish : Math.Max(0.0, IsRTActive ? Mode1DishRange : Mode0DishRange));
             GUI_EnergyReq = Format.Rate(Consumption);
         }
 
@@ -299,10 +364,10 @@ namespace DishNet.Modules
         {
             var info = new StringBuilder();
             if (Mode1OmniRange > 0f)
-                info.AppendLine(Localizer.Format("#DishNet_Info_Omni", Format.Distance(Mode0OmniRange), Format.Distance(Mode1OmniRange)));
+                info.AppendLine(RangeInfo("#DishNet_Info_Omni", Mode0OmniRange, Mode1OmniRange));
             if (Mode1DishRange > 0f)
             {
-                info.AppendLine(Localizer.Format("#DishNet_Info_Dish", Format.Distance(Mode0DishRange), Format.Distance(Mode1DishRange)));
+                info.AppendLine(RangeInfo("#DishNet_Info_Dish", Mode0DishRange, Mode1DishRange));
                 info.AppendLine(Localizer.Format("#DishNet_Info_Cone", DishAngle.ToString("0.###")));
             }
             if (IsRTActive) info.AppendLine(Localizer.Format("#DishNet_Info_DefaultOn"));
@@ -310,6 +375,12 @@ namespace DishNet.Modules
             if (EnergyCost > 0f) info.AppendLine(Localizer.Format("#DishNet_Info_Energy", Format.Rate(EnergyCost)));
             return info.ToString().TrimEnd();
         }
+
+        /// <summary>A range line for the part info: just the range, or "off / on" when the antenna has a range while off.</summary>
+        private static string RangeInfo(string key, float off, float on) =>
+            off > 0f
+                ? Localizer.Format(key + "_OffOn", Format.Distance(off), Format.Distance(on))
+                : Localizer.Format(key, Format.Distance(on));
 
         public string GetContractObjectiveType() => "Antenna";
         public bool CheckContractObjectiveValidity() => true;

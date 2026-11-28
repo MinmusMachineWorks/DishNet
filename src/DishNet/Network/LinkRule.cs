@@ -9,13 +9,36 @@ namespace DishNet.Network
     public static class LinkRule
     {
         /// <summary>
-        /// The range two antennas reach each other at, under the Standard model: the shorter of the
-        /// two. 0 if either is 0.
+        /// The range two antennas reach each other at (§3, step 3, before the multiplier): the range
+        /// model's answer, capped at each antenna's range times its clamp (RemoteTech's
+        /// <c>CheckRange</c>). Standard is the shorter range; Root adds the square root of their
+        /// product. 0 if either is 0.
         /// </summary>
-        public static double Range(double a, double b)
+        public static double Range(double a, double clampA, double b, double clampB, bool root)
         {
             if (a <= 0.0 || b <= 0.0) return 0.0;
-            return Math.Min(a, b);
+            double model = root ? Math.Min(a, b) + Math.Sqrt(a * b) : Math.Min(a, b);
+            return Math.Min(model, Math.Min(a * clampA, b * clampB));
+        }
+
+        /// <summary>
+        /// The several-omnis bonus added to a vessel's longest omni: the other omnis' ranges times
+        /// <paramref name="multiplier"/> (RemoteTech's <c>MultipleAntennaMultiplier</c>; 0 is off).
+        /// </summary>
+        public static double OmniBonus(double longest, double total, double multiplier) =>
+            multiplier > 0.0 ? Math.Max(0.0, total - longest) * multiplier : 0.0;
+
+        /// <summary>
+        /// Whether a target at <paramref name="target"/> lies in a cone from <paramref name="from"/>
+        /// centered on <paramref name="center"/>, with <paramref name="cosHalfAngle"/> the cosine of
+        /// half the cone (RemoteTech's <c>IsInFieldOfView</c>). Directions are (x, y, z) offsets.
+        /// </summary>
+        public static bool InCone(double cx, double cy, double cz, double tx, double ty, double tz, double cosHalfAngle)
+        {
+            double cl = Math.Sqrt(cx * cx + cy * cy + cz * cz);
+            double tl = Math.Sqrt(tx * tx + ty * ty + tz * tz);
+            if (cl <= 0.0 || tl <= 0.0) return false;
+            return (cx * tx + cy * ty + cz * tz) / (cl * tl) >= cosHalfAngle;
         }
 
         /// <summary>

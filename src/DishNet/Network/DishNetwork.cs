@@ -18,12 +18,121 @@ namespace DishNet.Network
         private readonly HashSet<CommNode> _done = new HashSet<CommNode>();
         private readonly Dictionary<CommNode, CommNode> _previous = new Dictionary<CommNode, CommNode>();
 
-        /// <summary>How far a node reaches: a vessel's longest active omni, or a ground station's range.</summary>
-        public static double RangeOf(CommNode node) => node is DishNode dish ? dish.OmniRange : Stations.RangeOf(node);
+        // The range settings and target lookups, fixed for one rebuild.
+        private bool _root;
+        private double _multiplier = 1.0, _omniClamp = 100.0, _dishClamp = 1000.0, _omniBonus;
+        private readonly Dictionary<Guid, CommNode> _vesselNodes = new Dictionary<Guid, CommNode>();
+        private readonly Dictionary<string, CommNode> _stationNodes = new Dictionary<string, CommNode>();
+        private CommNode _activeNode;
 
         /// <summary>
-        /// The link rule (§3) for one pair. Range first (Standard: the shorter end), then line of
-        /// sight (stock's occlusion), then plasma (stock's multiplier). Every link relays.
+        /// Reads the range settings and indexes the nodes by vessel and station, so dish targets
+        /// resolve once per rebuild, then rebuilds as stock does.
+        /// </summary>
+        public override void Rebuild()
+        {
+            DishNetRangeParams settings = DishNetRangeParams.Current;
+            _root = settings != null && settings.rangeModel == RangeModel.Root;
+            _multiplier = settings != null ? settings.rangeMultiplier : 1.0;
+            _omniClamp = settings != null ? settings.omniClamp : 100.0;
+            _dishClamp = settings != null ? settings.dishClamp : 1000.0;
+            _omniBonus = settings != null ? settings.multipleAntennaMultiplier : 0.0;
+
+            _vesselNodes.Clear();
+            _stationNodes.Clear();
+            _activeNode = null;
+            global::Vessel active = FlightGlobals.ActiveVessel;
+            if (active == null && HighLogic.LoadedScene == GameScenes.TRACKSTATION)
+                active = PlanetariumCamera.fetch?.target?.vessel;
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                CommNode node = nodes[i];
+                if (node is DishNode dish)
+                {
+                    if (dish.Vessel == null) continue;
+                    _vesselNodes[dish.Vessel.id] = node;
+                    if (dish.Vessel == active) _activeNode = node;
+                }
+                else if (node.isHome && node.name != null)
+                {
+                    _stationNodes[node.name] = node;
+                }
+            }
+            base.Rebuild();
+        }
+
+        /// <summary>
+        /// The longest range two nodes reach each other at (§3, steps 2 and 3): over every pair of
+        /// antennas, one at each end, that each end can use toward the other. A ground station is a
+        /// single omni.
+        /// </summary>
+        public double PairRange(CommNode a, CommNode b)
+        {
+            DishNode da = a as DishNode, db = b as DishNode;
+            double omniA = da != null ? da.OmniRange + LinkRule.OmniBonus(da.OmniRange, da.OmniTotal, _omniBonus) : Stations.RangeOf(a);
+            double omniB = db != null ? db.OmniRange + LinkRule.OmniBonus(db.OmniRange, db.OmniTotal, _omniBonus) : Stations.RangeOf(b);
+            double dishA = BestDishThatSees(da, a, b);
+            double dishB = BestDishThatSees(db, b, a);
+            double best = Math.Max(
+                Math.Max(LinkRule.Range(omniA, _omniClamp, omniB, _omniClamp, _root), LinkRule.Range(omniA, _omniClamp, dishB, _dishClamp, _root)),
+                Math.Max(LinkRule.Range(dishA, _dishClamp, omniB, _omniClamp, _root), LinkRule.Range(dishA, _dishClamp, dishB, _dishClamp, _root)));
+            return best * _multiplier;
+        }
+
+        /// <summary>The longest dish on <paramref name="node"/> that sees <paramref name="other"/> (§3, step 2); 0 with none.</summary>
+        private double BestDishThatSees(DishNode node, CommNode self, CommNode other)
+        {
+            if (node == null) return 0.0;
+            double best = 0.0;
+            for (int i = 0; i < node.Dishes.Count; i++)
+            {
+                Dish dish = node.Dishes[i];
+                if (dish.Range > best && Sees(dish, self, other)) best = dish.Range;
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// A dish sees another node when it targets that vessel or station, targets the active
+        /// vessel and the node is it, or the node is inside the cone centered on the target (§4).
+        /// </summary>
+        private bool Sees(Dish dish, CommNode self, CommNode other)
+        {
+            DishTarget target = dish.Target;
+            Vector3d center;
+            switch (target.Kind)
+            {
+                case TargetKind.Vessel:
+                    if (other is DishNode o && o.Vessel != null && o.Vessel.id == target.Id) return true;
+                    if (!_vesselNodes.TryGetValue(target.Id, out CommNode vesselNode)) return false;
+                    center = vesselNode.precisePosition;
+                    break;
+                case TargetKind.Station:
+                    if (target.Station == null || !_stationNodes.TryGetValue(target.Station, out CommNode stationNode)) return false;
+                    if (other == stationNode) return true;
+                    center = stationNode.precisePosition;
+                    break;
+                case TargetKind.ActiveVessel:
+                    if (_activeNode == null) return false;
+                    if (other == _activeNode) return true;
+                    center = _activeNode.precisePosition;
+                    break;
+                case TargetKind.Body:
+                    center = target.Body.position;
+                    break;
+                default:
+                    return false;
+            }
+            Vector3d from = self.precisePosition;
+            Vector3d toCenter = center - from;
+            Vector3d toOther = other.precisePosition - from;
+            return LinkRule.InCone(toCenter.x, toCenter.y, toCenter.z, toOther.x, toOther.y, toOther.z, dish.CosHalfAngle);
+        }
+
+        /// <summary>
+        /// The link rule (§3) for one pair. Range first (the best pair of antennas the two ends can
+        /// use), then line of sight (stock's occlusion), then plasma (stock's multiplier). Every
+        /// link relays.
         /// </summary>
         protected override bool SetNodeConnection(CommNode a, CommNode b)
         {
@@ -34,7 +143,7 @@ namespace DishNet.Network
                 return false;
             }
 
-            double range = LinkRule.Range(RangeOf(a), RangeOf(b));
+            double range = PairRange(a, b);
             if (range <= 0.0)
             {
                 Disconnect(a, b);

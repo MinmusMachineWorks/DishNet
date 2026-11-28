@@ -8,7 +8,8 @@ namespace DishNet.Vessel
 {
     /// <summary>
     /// A vessel's CommNet module. Stock still works out control points (crew, <c>multiHop</c>)
-    /// and stock antenna power; this class adds the vessel's DishNet antennas to its node, RT
+    /// and stock antenna power; this class adds the vessel's DishNet antennas (omnis, and dishes
+    /// with their cones and targets) to its node, RT
     /// command stations, science gating by antenna, and the command path (docs/DESIGN.md §7).
     /// </summary>
     public class DishNetVessel : CommNetVessel
@@ -53,7 +54,8 @@ namespace DishNet.Vessel
             DishNode node = Node;
             if (node == null || vessel == null) return;
 
-            double omni = 0.0;
+            double omni = 0.0, omniTotal = 0.0;
+            node.Dishes.Clear();
             bool anyActive = false;
             bool commandStation = false;
             int pilots = -1;
@@ -69,7 +71,21 @@ namespace DishNet.Vessel
                     PartModule module = part.Modules[m];
                     double range = 0.0;
                     if (module is ModuleRTAntenna antenna)
-                        range = loaded ? antenna.Omni : antenna.OmniUnloaded(snapshot.FindModule(module, m));
+                    {
+                        ProtoPartModuleSnapshot saved = loaded ? null : snapshot.FindModule(module, m);
+                        range = loaded ? antenna.Omni : antenna.OmniUnloaded(saved);
+                        double dish = loaded ? antenna.Dish : antenna.DishUnloaded(saved);
+                        if (dish > 0.0)
+                        {
+                            anyActive = true;
+                            node.Dishes.Add(new Dish
+                            {
+                                Range = dish,
+                                CosHalfAngle = antenna.CosHalfAngle,
+                                Target = loaded ? antenna.Target : antenna.TargetUnloaded(saved),
+                            });
+                        }
+                    }
                     else if (module is ModuleRTAntennaPassive passive)
                         range = passive.Omni;
                     else if (module is ModuleSPU spu && spu.IsRTCommandStation && !commandStation)
@@ -80,12 +96,14 @@ namespace DishNet.Vessel
                     if (range > 0.0)
                     {
                         anyActive = true;
+                        omniTotal += range;
                         if (range > omni) omni = range;
                     }
                 }
             }
 
             node.OmniRange = omni;
+            node.OmniTotal = omniTotal;
             hasScienceAntenna = anyActive;
             if (commandStation)
             {

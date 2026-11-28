@@ -37,7 +37,7 @@ Background, in the folder above this repo: `../COMMS_COMPARISON.md` (what each m
 | Plasma blackout | stock | On | Stock's setting, applied in the link rule (§3) |
 | Ground stations | stock + RT | §7 | The scene's stations; Mission Control alone gets the deep-space range at Tracking Station level 3 |
 | Command stations | stock + RT | On | Stock's probe control points with enough pilots, RT command stations (`IsRTCommandStation`, §6) and the Surface Uplink Array (§7) |
-| Antenna on/off and power | RT | One click, as in RT | Deploying a deployable antenna is what turns it on (RT drives the animation from its own state). Fixed omnis (Communotron 16-S) start on; probe cores' omni is always on. **Decided:** an active antenna draws its `EnergyCost` EC/s all the time, as in RT; with no EC it drops to its off range (`Mode0…Range`, usually 0) |
+| Antenna on/off and power | RT | One click, as in RT | Extending a stock deployable antenna is what turns it on (stock's Extend and Retract are the switch, §6); other antennas have DishNet's Activate. Fixed omnis (Communotron 16-S) start on; probe cores' omni is always on. **Decided:** an active antenna draws its `EnergyCost` EC/s all the time, as in RT; with no EC it drops to its off range (`Mode0…Range`, usually 0) |
 | Antennas broken by flying them out in air | Stock | On, **decided** | Stock's wind breakage, not RT's `MaxQ` rip-off: a stock antenna keeps its `ModuleDeployableAntenna`, whose Extend and Retract switch the antenna (§6). Extended too fast in atmosphere, it breaks as stock's does; the antenna then counts as broken and off until an engineer repairs it on EVA (it comes back retracted). Shielded (fairing, cargo bay), it doesn't extend and doesn't work. RT's own parts have no stock module, so they don't break. Stock's "part failures" settings apply |
 | Targeting window | RA | On | Cut down to RT's target types (§4) |
 | Map view: cones and dish-to-target lines | RA | On | RA's map UI, simplified |
@@ -78,7 +78,10 @@ Stock's `IRangeModel` is replaced by one that returns these ranges, so stock's U
 
 ## 4. Dish targets
 
-A target is saved on the antenna module as a string, as in RT:
+A target is saved on the antenna module as a string, as in RT (`RTAntennaTarget`, a Guid; `DishTarget`):
+- **Encoding:** none is the empty Guid; the active vessel is RT's fixed Guid; a vessel is its `Vessel.id`; a body is RT's Guid made from its name; Mission Control is RT's Mission Control Guid; any other ground station gets a Guid made from its node name by the same rule. So a RemoteTech save's targets read the same. An empty string, a dish never targeted, is the home body, and a dish gets the home body written in when it starts.
+
+What each kind does:
 - **Body:** the cone points at the body's center. Anything inside the cone is seen.
 - **Vessel or ground station:** pointed straight at it, so it's seen whatever the cone angle (RT behavior).
 - **Active vessel:** follows whichever vessel is active.
@@ -99,8 +102,17 @@ A target is saved on the antenna module as a string, as in RT:
 - **No automatic target mode** (for example "nearest relay in view"): RT has none, and it would make a dish behave like an omni with a dish's range. Decided (2026-11-27): targets are set by hand, as in RT (§12 pick 9).
 
 **Picking a target:**
-- **First build:** a part-menu button that cycles through the targets ("Target: Kerbin"), like RT's antenna menu. It's a plain `KSPEvent`, so LightLag delays it and saves it with the queue, with no rules needed.
-- **Then:** RA's targeting window (`Targeting/AntennaTargetGUI`), cut down to the four target types. It calls `ModuleRTAntenna.SetTarget(string)`, a method on the part module, so LightLag's `LIGHTLAG_WINDOW` command is **saved** with the queue (RA's targeting isn't, because its setter isn't on a part module).
+- **First build (D1, done):** a part-menu button that cycles through the targets ("Target: Kerbin"), like RT's antenna menu. It's a plain `KSPEvent`, so LightLag delays it and saves it with the queue, with no rules needed. The order: the active vessel; ground stations, Mission Control first; bodies, each planet followed by its moons; other vessels by name (not debris, flags, asteroids or kerbals); then no target. It shows in the VAB too, listing saved vessels. Like any button it needs control, so a probe out of contact can't retarget its dish (as in RT, where only an engineer's EVA override could).
+- **Then, a target picker window** (designed 2026-11-27, not built). Cycling through every body and vessel doesn't scale. RT's list was already a tree: bodies with the vessels in their SOI under them, collapsible, filtered by the map view's vessel filter, with an info panel on hover. The picker keeps that and adds search, filters and link hints:
+  - **Opening it:** the part-menu "Target: Kerbin" button opens the window instead of cycling, in flight and in the VAB. Opening it isn't a command, so the button gets a `LIGHTLAG_EXEMPTIONS` entry and isn't delayed. The window lists every dish on the vessel at the top, so a relay's two dishes are set in one place.
+  - **Pinned at the top:** No target, Active vessel, Mission Control and the home body, the picks used most.
+  - **Tree:** the Sun, then planets, then moons; each body row is a target itself. Under each body are the vessels in its SOI (in the VAB, the saved vessels by their orbit's body), and under the home body its ground stations. Sections collapse. It opens with the branches of the vessel itself and of the current target expanded, and remembers what was collapsed.
+  - **Search:** typing filters every level and keeps each match's parent bodies visible. Enter picks the only match.
+  - **Filters:** vessel-type toggles (relay, probe, station, base, ship and the rest), starting from the map view's filter; and "can link now", which hides everything out of reach.
+  - **Each row:** the distance, and a link hint: green if it would link now; yellow if it's in range but blocked by a body, or the other end can't reach back; grey if it's out of range. For a body, whether its disk fits in the dish's cone from here (the coverage rule above).
+  - **Delay:** a pick calls `ModuleRTAntenna.SetTarget(string)`, a method on the part module, so LightLag's `LIGHTLAG_WINDOW` command is delayed and **saved** with the queue (RA's targeting isn't, because its setter isn't on a part module). Like the button, a pick needs control. The window shows a pending pick ("Mun, arrives in 4.2 s").
+  - **Map view (D3):** hovering a row highlights the target and the dish's cone there. Everything else needs nothing from D3.
+  - **Build:** an IMGUI window like RT's and RA's, behind ClickThroughBlocker so clicks don't fall through to the game. That makes ClickThroughBlocker a DishNet dependency (CKAN `depends`); it's already in the set.
 
 ## 5. Architecture
 
@@ -112,19 +124,20 @@ The skeleton is RA's way of replacing CommNet, minus its link budget:
 | `DishNetScenario` | `CommNetScenario` | RA `RACommNetScenario.cs` | Adds the network and map UI components, sets the range model, builds ground stations |
 | `DishNetNetwork` | `CommNetNetwork` | RA `Network/RACommNetNetwork.cs` | Owns the `DishNetwork`; rebuild timing stays stock's (so LightLag's "one rebuild old" rule holds) |
 | `DishNetwork` | `CommNetwork` | RA `RACommNetwork.cs`, RT `AbstractRangeModel` | `SetNodeConnection` with the rule in §3 (`LinkRule`); stock's path search (`FindClosestWhere`) with the distance tie-break; `FindNearestControlSource` for the command path (§7) |
-| `DishNode` | `CommNode` | RA `RACommNode.cs` | A vessel's node: its longest active omni (`OmniRange`); dishes from D1 |
+| `DishNode` | `CommNode` | RA `RACommNode.cs` | A vessel's node: its longest active omni (`OmniRange`), all its omnis added up (for the several-omnis bonus), and its working dishes (range, cone, target) |
+| `DishTarget` | struct | RT `RangeModelExtensions`, `RTUtil.Guid` | A dish target: parsing and saving RT's Guids, display names, the button's cycle order (§4) |
 | `DishNetVessel` | `CommNetVessel` | RA `RACommNetVessel.cs` | Builds the node's antenna list from part modules, loaded or from the proto vessel; keeps stock's plasma calculation; sets the control source from stock's control points and the Uplink; finds the command path (§7) |
 | `Stations` | static | | Each ground station's range, by node name, from the Tracking Station level (§7). Stock's `CommNetHome` nodes stay as they are |
 | `ModuleSurfaceUplink` | `PartModule` | | The Uplink: landed check, pilot and scientist counts by experience effect, sets the vessel's control-source and home flags (§7) |
 | `ModuleRTAntenna` | `PartModule` | RT `ModuleRTAntenna` | Ranges, cone, target, active state, EC, status. On a part with a stock `ModuleDeployableAntenna`, takes on, off and broken from it; elsewhere, has its own Activate and drives the part's animation (§6). RT's class name and config keys |
 | `ModuleRTAntennaPassive` | `PartModule` | RT `ModuleRTAntennaPassive` | The always-on probe omni behind a tech (`OmniRange`, `TechRequired`) |
 | `ModuleSPU`, `ModuleSPUPassive` | `PartModule` | RT | Carry RT's command-station fields (`IsRTCommandStation`, `RTCommandMinCrew`); no other behaviour (§6) |
-| `DishRangeModel` | `IRangeModel` | RT `RangeModel/` | Stock's code still asks the range model, but DishNet makes its links itself. `InRange` is always true, so stock's science check (`CanScienceTo`) doesn't refuse a DishNet link; `GetMaximumRange` is √(a·b) for stock's part info. A Standard/Root setting comes with D1 |
+| `DishRangeModel` | `IRangeModel` | RT `RangeModel/` | Stock's code still asks the range model, but DishNet makes its links itself. `InRange` is always true, so stock's science check (`CanScienceTo`) doesn't refuse a DishNet link; `GetMaximumRange` is √(a·b) for stock's part info. The range model setting applies to DishNet's own links (`LinkRule`), not here |
 | `ModuleDishNetTransmitter` | `ModuleDataTransmitter` | | The science transmitter on every part with a DishNet antenna: added from a `TRANSMITTER` block, or renamed from a stock part's own (§6). Part info shows only the packet figures; the part menu hides stock's "Antenna Rating" and puts the transmitter in one "Communication" section with the part's DishNet antenna. Beside a `ModuleRTAntenna`, its "Antenna State" is hidden too, and the antenna's Status shows the transmitter's progress while it sends |
 | `LightLagHook` | static | | Registers the command path with LightLag by reflection (§8) |
-| `TargetWindow` | `MonoBehaviour` | RA `Targeting/` | Target picker (later) |
+| `TargetWindow` | `MonoBehaviour` | RT `UI/AntennaFragment.cs`, RA `Targeting/` | Target picker: SOI tree, search, filters, link hints (§4; later) |
 | `DishNetUI` | `CommNetUI` | RA `MapUI/` | Cones and target lines (later) |
-| `DishNetParams` | `GameParameters.CustomParameterNode` | | Settings, on their own DishNet tab (§13: stock's Advanced tab can't take a fourth column) |
+| `DishNetParams`, `DishNetRangeParams` | `GameParameters.CustomParameterNode` | | Settings, on their own DishNet tab in two columns, Network ("Commands from") and Ranges (range model, multiplier, clamps, several-omnis bonus) (§13: stock's Advanced tab can't take a fourth column) |
 | `DishNet.Contracts.dll` | Contract Configurator types | `CC_RemoteTech` | Separate assembly, loads only with Contract Configurator (§9) |
 
 Unloaded vessels: their antennas are read from `ProtoPartModuleSnapshot` values, as RA does, so relays work while on rails.
@@ -398,7 +411,7 @@ A crewed base can stand in for Mission Control, so probes near it get a short de
   - for dishes, a cone test evaluated at the positions the search moves to.
   LightLag already leaves the estimate off for any network that isn't stock's own `CommNetwork` (`ContactPredictor.Covers`); with the hook, DishNet's network is covered and the estimate comes back. The hook goes into `LightLagAPI` and gets used by RA's adapter too, if RA is ever back.
 - **No API versioning** (decided 2026-11-27): both hooks are additions, and MechJebRTBridge's LightLag backend uses only calls that stay as they are. DishNet's CKAN relation names the first LightLag release that has the hook it needs.
-- **Rules file:** `GameData/LightLag/Rules/DishNet.cfg` with the target window's `LIGHTLAG_WINDOW` node. The part-menu target button needs nothing.
+- **Rules file:** `GameData/LightLag/Rules/DishNet.cfg` with the target picker's `LIGHTLAG_WINDOW` node, and a `LIGHTLAG_EXEMPTIONS` entry for the part-menu button once it opens the picker (opening it isn't a command).
 - **CKAN:** LightLag's `ckan/metadata.json` recommends RealAntennas. Change that to recommend DishNet. DishNet recommends LightLag in return (§10).
 
 MechJebRTBridge needs no change, unless the RemoteTech API stand-in ships (§6, layer 3).
@@ -573,10 +586,10 @@ The RT pack (`src/ContractPack-RemoteTech`, last changed 2018) has 11 contract t
 
 ## 11. Milestones
 
-1. **D0, omnis** (code done 2026-11-27, builds; not run in game): the CommNet replacement and `ModuleRTAntenna` with omnis only (RT's module names, §6 layer 1), using RT's stock configs, including the constant EC draw, the probe cores' `unmannedTech` gate, the Standard range model, and the ground stations from §7 (Mission Control's deep-space range included), stock's control points, and the command path with the "Commands from" setting (§7), plus LightLag's command-path hook (§8). Probes connect to KSC by RT's ranges. LightLag works on it.
-2. **D1, dishes:** dish ranges, cones and the four targets, set from a part-menu button. Range model settings.
+1. **D0, omnis** (done 2026-11-27, run in game): the CommNet replacement and `ModuleRTAntenna` with omnis only (RT's module names, §6 layer 1), using RT's stock configs, including the constant EC draw, the probe cores' `unmannedTech` gate, the Standard range model, and the ground stations from §7 (Mission Control's deep-space range included), stock's control points, and the command path with the "Commands from" setting (§7), plus LightLag's command-path hook (§8). Probes connect to KSC by RT's ranges. LightLag works on it.
+2. **D1, dishes** (done 2026-11-27, run in game: an HG-5 aimed at Kerbin held the link out to about 16 Mm with the Communotron 16 retracted): dish ranges, cones and the four targets, set from a part-menu button. Range model settings.
 3. **D2, configs for the set:** turning on every `NEEDS[RemoteTech]` patch with the transmitter restore (§6 layer 2), patch files for mods without RT support, the generic probe rule, and the fallback with its log line. USI_RadioScience gets its own patch. The Surface Uplink Array and its MKS patch (§7).
-4. **D3, map view:** cones and dish-to-target lines. Then the targeting window.
+4. **D3, map view:** cones and dish-to-target lines. Then the target picker window (§4), with its map highlight.
 5. **D4, LightLag estimate:** the predictor hook in `LightLagAPI`, the estimate turned on.
 6. **D5, planet packs:** per-pack antenna scaling patches (KSRSS, Sigma Dimensions; JNSQ's own RT patch already applies) and the Kerbal Konstructs station check.
 7. **D6, contracts:** `DishNet.Contracts.dll` (§9) with coverage, then DishNet's pack. Until then, a pack that uses RT's coverage requirement (CleverSat) fails to load its contract types once §6 layer 2 is on.

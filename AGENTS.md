@@ -43,17 +43,18 @@ Read these before changing anything:
 src/DishNet/                     DishNet.dll
   DishNetPatcher.cs              main menu: removes stock's CommNetVessel module and stock's CommNetScenario
   DishNetScenario.cs             CommNetScenario subclass: adds the network and stock's map UI, sets the range model, hooks LightLag
-  Settings.cs                    DishNetParams ("Commands from"), on its own DishNet tab
+  Settings.cs                    DishNetParams ("Commands from") and DishNetRangeParams, on their own DishNet tab
   Config.cs                      DISHNET_SETTINGS from GameData/DishNet/DishNet.cfg
   Format.cs, Log.cs              part-menu formatting, [DishNet]-prefixed logging
   Network/DishNetNetwork.cs      CommNetNetwork subclass that builds a DishNetwork
   Network/DishNetwork.cs         link rule per pair, path search with the distance tie-break, nearest control source
   Network/LinkRule.cs            range (shorter end) and strength curve
-  Network/DishNode.cs            a vessel's node: its longest active omni
+  Network/DishNode.cs            a vessel's node: its omnis and its dishes
+  Network/DishTarget.cs          dish targets: RT's Guids, names, the button's cycle
   Network/Stations.cs            ground-station ranges by name and Tracking Station level
   Network/DishRangeModel.cs      the IRangeModel stock's code still asks
   Vessel/DishNetVessel.cs        CommNetVessel subclass: antennas, command stations, science gating, command path
-  Modules/ModuleRTAntenna.cs     RemoteTech's switchable antenna (omnis in D0)
+  Modules/ModuleRTAntenna.cs     RemoteTech's switchable antenna: omni or dish, with its target button
   Modules/ModuleRTAntennaPassive.cs   always-on omni behind a tech
   Modules/ModuleSPU.cs           ModuleSPU (command-station keys) and ModuleSPUPassive (marker)
   Modules/ModuleDishNetTransmitter.cs stock's transmitter on every DishNet-antenna part; the shared part-menu section
