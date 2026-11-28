@@ -1,0 +1,51 @@
+{
+  "spec_version": "v1.4",
+  "identifier": "DishNet",
+  "name": "DishNet",
+  "abstract": "RemoteTech-style comms on CommNet: omnis and dishes with fixed ranges, RemoteTech's part configs, ground stations that grow with the Tracking Station",
+  "author": [
+    "Machine-Maker"
+  ],
+  "license": "MIT",
+  "ksp_version_min": "1.12.0",
+  "ksp_version_max": "1.12.99",
+  "depends": [
+    {
+      "name": "ModuleManager"
+    }
+  ],
+  "recommends": [
+    {
+      "name": "LightLag",
+      "min_version": "0.1.0"
+    }
+  ],
+  "suggests": [
+    {
+      "name": "ContractConfigurator"
+    }
+  ],
+  "conflicts": [
+    {
+      "name": "RealAntennas"
+    },
+    {
+      "name": "RemoteTech"
+    },
+    {
+      "name": "CommNetConstellation"
+    }
+  ],
+  "install": [
+    {
+      "find": "GameData/DishNet",
+      "install_to": "GameData"
+    }
+  ],
+  "release_status": "testing",
+  "resources": {
+    "homepage": "https://github.com/MinmusMachineWorks/DishNet",
+    "repository": "https://github.com/MinmusMachineWorks/DishNet",
+    "bugtracker": "https://github.com/MinmusMachineWorks/DishNet/issues"
+  }
+}

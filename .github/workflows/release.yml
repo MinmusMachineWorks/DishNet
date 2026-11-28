@@ -1,0 +1,63 @@
+name: Build & release
+
+# Every push and PR: compile the plugin, package the mod and validate its
+# .ckan (dry run, uploaded as an artifact).
+# A v*.*.* tag: also create the GitHub release and publish the .ckan to KSP-Mods-CKAN.
+# Packaging and publishing live in the shared workflow, MinmusMachineWorks/KSP-Mods-CKAN
+# .github/workflows/release-mod.yml. CKAN metadata is in ckan/metadata.json.
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*.*.*']
+  pull_request:
+
+jobs:
+  build:
+    # Pinned, not ubuntu-latest: the image KSPBuildTools' reusable build workflow uses.
+    runs-on: ubuntu-24.04
+    steps:
+      # fetch-depth 0 so MinVer can walk the full tag history
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The compile action doesn't set up .NET itself.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.x'
+
+      # Builds GameData/DishNet/Plugins/DishNet.dll and GameData/DishNet/DishNet.version.
+      # DishNet references only KSP's own assemblies, so CKAN isn't set up here: the compile
+      # action downloads KSP's libraries itself.
+      - uses: KSPModdingLibs/KSPBuildTools/.github/actions/compile@1.1.1
+        with:
+          solution-file-path: DishNet.sln
+
+      # Stage GameData/ plus the license and readme, so the release job can extract the
+      # artifact straight into its package directory.
+      - name: Stage package
+        run: |
+          mkdir -p "$RUNNER_TEMP/build"
+          cp -R GameData LICENSE README.md "$RUNNER_TEMP/build/"
+          find "$RUNNER_TEMP/build" -type f
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DishNet-build
+          path: ${{ runner.temp }}/build
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    permissions:
+      contents: write
+    uses: MinmusMachineWorks/KSP-Mods-CKAN/.github/workflows/release-mod.yml@main
+    with:
+      # The whole package comes from the build artifact; the checkout has no build outputs.
+      package-dir: package
+      include: GameData LICENSE README.md
+      build-artifact: DishNet-build
+      publish: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    secrets: inherit

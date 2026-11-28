@@ -1,0 +1,82 @@
+# AGENTS.md
+
+Instructions for AI coding agents (and humans) working in this repo.
+
+## What this project is
+
+**DishNet** is a KSP 1.12 mod that replaces CommNet's network with RemoteTech's rules:
+- omnis, and later dishes, with fixed ranges;
+- RemoteTech's part modules and configs;
+- ground stations that grow with the Tracking Station.
+
+It keeps CommNet's classes, the way RealAntennas does, so stock's UI, science, contracts and LightLag keep working on it. LightLag (a separate mod, `../LightLag`) adds the delay and the queue, measured along DishNet's command path.
+
+Read these before changing anything:
+- `README.md`: user-facing overview, settings, build, install.
+- `docs/DESIGN.md`: the design, every decision, milestones (D0–D6), risks.
+
+## Rule #1: keep the docs in sync with the code
+
+**Every change that alters behavior, scope, build, or design must update the docs in the same change.** A change isn't finished until the docs describe the code as it now stands.
+
+| If you… | Update… |
+|---|---|
+| Change the link rule, strength curve or path search | `docs/DESIGN.md` §3 and §7, and the class comments |
+| Add or change a part module or a key it reads | `docs/DESIGN.md` §5 and §6 |
+| Add or change a config under `GameData/DishNet/` | Its header comment, and `docs/DESIGN.md` §6 |
+| Change ground-station ranges or which stations exist | `GameData/DishNet/DishNet.cfg`, `docs/DESIGN.md` §7, the README |
+| Add or change a setting | `Settings.cs`, `Localization/en-us.cfg`, and the README settings table |
+| Change how DishNet hooks into LightLag | `docs/DESIGN.md` §8, and LightLag's `docs/DESIGN.md` §4 if LightLag's API changes (tell the user: MechJebRTBridge uses that API too) |
+| Resolve an open question or finish a milestone | `docs/DESIGN.md` (mark it decided or done and say what was chosen) |
+| Learn a non-obvious gotcha (CommNet internals, load order, another mod) | `docs/DESIGN.md` §13 |
+| Change the build, dependencies, CI, or install layout | README "Building"/"Install", `ckan/metadata.json`, and "Build" below |
+
+**Also:**
+- Comments describe the code as it is, not its history ("was", "used to", "now").
+- If you find docs that are already wrong, fix them or flag them.
+- **Licensing isn't a constraint.** These mods are for the owner's own use. Code and configs from RemoteTech, RealAntennas or any other mod can be reused when that's the simplest route.
+- **Don't install DishNet into the owner's KSP** unless asked: it conflicts with RealAntennas, which is installed.
+
+## Repo layout
+
+```
+src/DishNet/                     DishNet.dll
+  DishNetPatcher.cs              main menu: removes stock's CommNetVessel module and stock's CommNetScenario
+  DishNetScenario.cs             CommNetScenario subclass: adds the network and stock's map UI, sets the range model, hooks LightLag
+  Settings.cs                    DishNetParams ("Commands from"), in stock CommNet's section
+  Config.cs                      DISHNET_SETTINGS from GameData/DishNet/DishNet.cfg
+  Format.cs, Log.cs              part-menu formatting, [DishNet]-prefixed logging
+  Network/DishNetNetwork.cs      CommNetNetwork subclass that builds a DishNetwork
+  Network/DishNetwork.cs         link rule per pair, path search with the distance tie-break, nearest control source
+  Network/LinkRule.cs            range (shorter end) and strength curve
+  Network/DishNode.cs            a vessel's node: its longest active omni
+  Network/Stations.cs            ground-station ranges by name and Tracking Station level
+  Network/DishRangeModel.cs      the IRangeModel stock's code still asks
+  Vessel/DishNetVessel.cs        CommNetVessel subclass: antennas, command stations, science gating, command path
+  Modules/ModuleRTAntenna.cs     RemoteTech's switchable antenna (omnis in D0)
+  Modules/ModuleRTAntennaPassive.cs   always-on omni behind a tech
+  Modules/ModuleSPU.cs           ModuleSPU (command-station keys) and ModuleSPUPassive (marker)
+  Modules/ModuleDishNetTransmitter.cs stock's transmitter, added from TRANSMITTER blocks
+  Integration/LightLagHook.cs    gives LightLag the command path, by reflection
+GameData/DishNet/                packaging root (Plugins/ and DishNet.version are build outputs, gitignored)
+  DishNet.cfg                    DISHNET_SETTINGS
+  Transmitters.cfg               adds a transmitter from each antenna's TRANSMITTER block
+  RemoteTech/*.cfg               RemoteTech's stock-part and own-part configs, pass renamed to :FOR[DishNet]
+  Parts/                         RemoteTech's parts
+  Localization/                  DishNet's strings, and RemoteTech's part strings
+docs/DESIGN.md                   design, decisions, milestones
+ckan/metadata.json               CKAN metadata template for the shared release workflow
+```
+
+**Reference checkouts beside this repo** (read-only, never modified from here):
+- `../RemoteTech`: RemoteTech source and configs.
+- `../src/RealAntennas`: RealAntennas, whose CommNet-replacement skeleton DishNet follows.
+- `../LightLag`: the delay mod on top.
+- Stock's decompiled `Assembly-CSharp` stays local and is never committed.
+
+## Build
+
+- **Build:** `dotnet build DishNet.sln -c Release`. It fills `GameData/DishNet/` only; nothing is copied into KSP.
+- **Machine paths:** `KSPBT_GameRoot` and `KSPBT_ManagedPath` go in the gitignored `Directory.Build.props.user`. Without it, KSPBuildTools uses the default Steam path.
+- **CI:** `.github/workflows/release.yml` builds the solution and hands `GameData/` to `MinmusMachineWorks/KSP-Mods-CKAN`'s `release-mod.yml`. A `v*.*.*` tag publishes a release (`release_status: testing` until 1.0). MinVer derives the version from the tag. CI uses .NET 8, so the solution stays a classic `.sln`.
+- **Tests:** none yet. An in-game harness like LightLag's is planned (`docs/DESIGN.md` §10).

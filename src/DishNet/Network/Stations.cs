@@ -1,0 +1,96 @@
+using System;
+using System.Collections.Generic;
+using CommNet;
+using UnityEngine;
+
+namespace DishNet.Network
+{
+    /// <summary>
+    /// Ground-station ranges (docs/DESIGN.md §7). Every stock <see cref="CommNetHome"/> in the
+    /// scene is a station; which ones exist is still stock's choice ("Enable Extra
+    /// Groundstations", other launch sites). Their nodes stay stock's; this class only says how
+    /// far each one reaches, by name.
+    /// </summary>
+    public static class Stations
+    {
+        private static readonly Dictionary<string, double> Ranges = new Dictionary<string, double>();
+
+        /// <summary>The name of the station that gets the deep-space range: the KSC, or the one nearest the space center.</summary>
+        public static string MissionControl { get; private set; }
+
+        /// <summary>The station's range in meters, or 0 for a node that isn't a ground station DishNet knows.</summary>
+        public static double RangeOf(CommNode node)
+        {
+            if (node == null || node.name == null) return 0.0;
+            return Ranges.TryGetValue(node.name, out double range) ? range : 0.0;
+        }
+
+        /// <summary>
+        /// Works out every station's range from the scene's homes and the Tracking Station's level.
+        /// Called when the network is created and when the Tracking Station is upgraded.
+        /// </summary>
+        public static void Refresh()
+        {
+            Ranges.Clear();
+            CommNetHome[] homes = UnityEngine.Object.FindObjectsOfType<CommNetHome>();
+            MissionControl = PickMissionControl(homes);
+            int level = TrackingStationLevel();
+            double other = level <= 1 ? Config.StationRangeLevel1 : level == 2 ? Config.StationRangeLevel2 : Config.StationRangeLevel3;
+            double mission = level <= 1 ? Config.StationRangeLevel1 : level == 2 ? Config.StationRangeLevel2 : DeepSpaceRange();
+            foreach (CommNetHome home in homes)
+            {
+                if (string.IsNullOrEmpty(home.nodeName)) continue;
+                Ranges[home.nodeName] = home.nodeName == MissionControl ? mission : other;
+            }
+            Log.Info($"stations: {Ranges.Count}, Tracking Station level {level}, Mission Control {MissionControl ?? "none"} at {mission:E3} m, others {other:E3} m");
+        }
+
+        /// <summary>
+        /// 1, 2 or 3. A pack with more levels (OPM's fourth) counts every level from the third up
+        /// as 3. Outside career it's the top level, as stock's facilities are.
+        /// </summary>
+        public static int TrackingStationLevel()
+        {
+            if (HighLogic.CurrentGame == null || HighLogic.CurrentGame.Mode != Game.Modes.CAREER) return 3;
+            float normalized = ScenarioUpgradeableFacilities.GetFacilityLevel(SpaceCenterFacility.TrackingStation);
+            int max = ScenarioUpgradeableFacilities.GetFacilityLevelCount(SpaceCenterFacility.TrackingStation); // the top level's index: 2 in stock
+            if (max <= 0) return 3;
+            int index = Mathf.RoundToInt(normalized * max); // 0-based
+            return Math.Min(3, index + 1);
+        }
+
+        /// <summary><c>max(deepSpaceMinimum, factor × the largest apoapsis of a body orbiting the sun)</c>.</summary>
+        public static double DeepSpaceRange()
+        {
+            double largest = 0.0;
+            if (FlightGlobals.Bodies != null && FlightGlobals.Bodies.Count > 0)
+            {
+                CelestialBody sun = FlightGlobals.Bodies[0];
+                foreach (CelestialBody body in FlightGlobals.Bodies)
+                {
+                    if (body == sun || body.orbit == null || body.referenceBody != sun) continue;
+                    largest = Math.Max(largest, body.orbit.ApR);
+                }
+            }
+            return Math.Max(Config.DeepSpaceMinimum, Config.DeepSpaceApoapsisFactor * largest);
+        }
+
+        private static string PickMissionControl(CommNetHome[] homes)
+        {
+            foreach (CommNetHome home in homes)
+                if (home.isKSC && !string.IsNullOrEmpty(home.nodeName)) return home.nodeName;
+
+            Vector3 center = SpaceCenter.Instance != null ? SpaceCenter.Instance.transform.position : Vector3.zero;
+            string best = null;
+            float bestDistance = float.MaxValue;
+            foreach (CommNetHome home in homes)
+            {
+                if (string.IsNullOrEmpty(home.nodeName)) continue;
+                Transform t = home.nodeTransform != null ? home.nodeTransform : home.transform;
+                float distance = SpaceCenter.Instance != null ? (t.position - center).sqrMagnitude : 0f;
+                if (distance < bestDistance) { bestDistance = distance; best = home.nodeName; }
+            }
+            return best;
+        }
+    }
+}
