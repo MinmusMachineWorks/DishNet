@@ -112,7 +112,7 @@ What each kind does:
   - **Each row:** the distance, and a link hint: green if it would link now; yellow if it's in range but blocked by a body, or the other end can't reach back; grey if it's out of range. For a body, whether its disk fits in the dish's cone from here (the coverage rule above).
   - **Delay:** a pick calls `ModuleRTAntenna.SetTarget(string)`, a method on the part module, so LightLag's `LIGHTLAG_WINDOW` command is delayed and **saved** with the queue (RA's targeting isn't, because its setter isn't on a part module). Like the button, a pick needs control. The window shows a pending pick ("Mun, arrives in 4.2 s").
   - **Map view (D3):** hovering a row highlights the target and the dish's cone there. Everything else needs nothing from D3.
-  - **Build:** an IMGUI window like RT's and RA's, behind ClickThroughBlocker so clicks don't fall through to the game. That makes ClickThroughBlocker a DishNet dependency (CKAN `depends`); it's already in the set.
+  - **Build:** uGUI built in code on KSP's app canvas, like LightLag's flight computer (`LightLag/src/LightLag/UI/FlightComputerPanel.cs`, whose layout code can be copied), and in its look. KSP's UI already stops clicks over that canvas from reaching the scene, so it needs no ClickThroughBlocker, which RT's and RA's IMGUI windows would. It follows the UI scale and hides with F2. While the search box has focus, a `ControlTypes.KEYBOARDINPUT` lock keeps typing from staging the vessel or toggling action groups, as the flight computer's delay field does.
 
 ## 5. Architecture
 
@@ -135,7 +135,7 @@ The skeleton is RA's way of replacing CommNet, minus its link budget:
 | `DishRangeModel` | `IRangeModel` | RT `RangeModel/` | Stock's code still asks the range model, but DishNet makes its links itself. `InRange` is always true, so stock's science check (`CanScienceTo`) doesn't refuse a DishNet link; `GetMaximumRange` is √(a·b) for stock's part info. The range model setting applies to DishNet's own links (`LinkRule`), not here |
 | `ModuleDishNetTransmitter` | `ModuleDataTransmitter` | | The science transmitter on every part with a DishNet antenna: added from a `TRANSMITTER` block, or renamed from a stock part's own (§6). Part info shows only the packet figures; the part menu hides stock's "Antenna Rating" and puts the transmitter in one "Communication" section with the part's DishNet antenna. Beside a `ModuleRTAntenna`, its "Antenna State" is hidden too, and the antenna's Status shows the transmitter's progress while it sends |
 | `LightLagHook` | static | | Registers the command path with LightLag by reflection (§8) |
-| `TargetWindow` | `MonoBehaviour` | RT `UI/AntennaFragment.cs`, RA `Targeting/` | Target picker: SOI tree, search, filters, link hints (§4; later) |
+| `TargetWindow` | `MonoBehaviour` | RT `UI/AntennaFragment.cs`, LightLag `UI/FlightComputerPanel.cs` | Target picker: SOI tree, search, filters, link hints (§4; later) |
 | `DishNetUI` | `CommNetUI` | RA `MapUI/` | Cones and target lines (later) |
 | `DishNetParams`, `DishNetRangeParams` | `GameParameters.CustomParameterNode` | | Settings, on their own DishNet tab in two columns, Network ("Commands from") and Ranges (range model, multiplier, clamps, several-omnis bonus) (§13: stock's Advanced tab can't take a fourth column) |
 | `DishNet.Contracts.dll` | Contract Configurator types | `CC_RemoteTech` | Separate assembly, loads only with Contract Configurator (§9) |
