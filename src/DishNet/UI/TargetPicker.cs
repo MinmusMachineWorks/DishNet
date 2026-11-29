@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DishNet.Integration;
 using DishNet.Modules;
 using DishNet.Network;
 using KSP.Localization;
@@ -211,7 +212,7 @@ namespace DishNet.UI
                 return;
             }
             if (Time.unscaledTime < _nextRefresh) return;
-            _nextRefresh = Time.unscaledTime + 0.5f;
+            _nextRefresh = Time.unscaledTime + 0.2f;
             RefreshMarks();
         }
 
@@ -625,18 +626,38 @@ namespace DishNet.UI
             return button;
         }
 
-        /// <summary>Lights the selected dish and the dish's target, and names each dish's target; cheap, so it runs twice a second while open.</summary>
+        /// <summary>
+        /// Lights the selected dish and the dish's target, names each dish's target, and shows a
+        /// pick on its way (<see cref="Pending"/>): on its dish's row ("To Mun in 4.2 s"), and on
+        /// the target's row in amber, its Aim button counting down. Cheap, so it runs five times
+        /// a second while open.
+        /// </summary>
         private void RefreshMarks()
         {
             if (_dish == null) return;
+            double now = Planetarium.GetUniversalTime();
+            ConfigNode[] queue = HighLogic.LoadedSceneIsFlight && _dish.vessel != null ? LightLagHook.Queue(_dish.vessel.id) : null;
+            DishTarget? next = null;
+            double runsAt = 0.0;
             foreach (var (dish, background, label, state) in _dishRows)
             {
                 bool chosen = dish == _dish;
                 label.text = Localizer.Format("#DishNet_Picker_Dish", dish.part.partInfo.title, dish.Target.DisplayName);
                 background.color = chosen ? Chosen : Choice;
                 label.color = chosen ? Green : Dim;
+                var parts = new List<string>(2);
                 string problem = DishState(dish);
-                string text = problem != null ? Localizer.Format(problem) : "";
+                if (problem != null) parts.Add(Localizer.Format(problem));
+                if (Pending(dish, queue, out DishTarget pending, out double at))
+                {
+                    parts.Add(Localizer.Format("#DishNet_Picker_Pending", pending.DisplayName, Format.Wait(at - now)));
+                    if (chosen)
+                    {
+                        next = pending;
+                        runsAt = at;
+                    }
+                }
+                string text = string.Join(", ", parts);
                 if (state.text != text)
                 {
                     state.text = text;
@@ -645,15 +666,45 @@ namespace DishNet.UI
                 }
             }
             Guid current = _dish.Target.Id;
+            Guid coming = next.HasValue ? next.Value.Id : Guid.Empty;
             foreach (var (id, label) in _aims)
-                label.text = Localizer.Format(id == current ? "#DishNet_Picker_Unset" : "#DishNet_Picker_Aim");
+                label.text = next.HasValue && id == coming ? Format.Wait(runsAt - now)
+                    : Localizer.Format(id == current ? "#DishNet_Picker_Unset" : "#DishNet_Picker_Aim");
             foreach (var (id, background, label, icon, network) in _rows)
             {
                 bool chosen = id == current;
                 background.color = chosen ? Chosen : Choice;
-                label.color = network ? (chosen ? TagLit : Tag) : chosen ? Green : Dim;
+                label.color = next.HasValue && id == coming ? Amber : network ? (chosen ? TagLit : Tag) : chosen ? Green : Dim;
                 if (icon != null) icon.color = label.color;
             }
+        }
+
+        /// <summary>
+        /// The last pick LightLag has queued for <paramref name="dish"/> and not had aborted: its
+        /// target and when it runs (UT). A pick of the target the dish already has isn't one.
+        /// </summary>
+        private static bool Pending(ModuleRTAntenna dish, ConfigNode[] queue, out DishTarget target, out double runsAt)
+        {
+            target = DishTarget.None;
+            runsAt = 0.0;
+            if (queue == null || queue.Length == 0 || dish.part == null) return false;
+            string partId = dish.part.persistentId.ToString(), module = dish.part.Modules.IndexOf(dish).ToString();
+            bool found = false;
+            foreach (ConfigNode command in queue)
+            {
+                if (command.GetValue("type") != "Method" || command.HasValue("cancelArrival")
+                    || command.GetValue("class") != typeof(ModuleRTAntenna).FullName || command.GetValue("method") != nameof(ModuleRTAntenna.SetTarget))
+                    continue;
+                ConfigNode where = command.GetNode("TARGET");
+                if (where == null || where.GetValue("part") != partId || where.GetValue("module") != module) continue;
+                ConfigNode arg = command.GetNode("ARG");
+                if (!double.TryParse(command.GetValue("execute"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double at))
+                    continue;
+                target = DishTarget.Parse(arg?.GetValue("value") ?? "");
+                runsAt = at;
+                found = true;
+            }
+            return found && target.Id != dish.Target.Id;
         }
 
         // ---- what's listed ----
