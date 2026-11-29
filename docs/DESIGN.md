@@ -253,6 +253,24 @@ Scanned in `src/` (MKS-Fixed, USI Core and USITools, ExpPack, FTT, Malemute, Kar
 
 No other mod in the set adds an antenna. KAS, Konstruction, EL, SCANsat and the USI part packs have none. (Checked again 2026-11-27 for `ModuleDataTransmitter` and `ModuleDeployableAntenna`: the rest are INTERNAL transmitters on command parts.)
 
+### Mods checked (2026-11-29, for play; not installed yet)
+
+ReStock, ReStock+ and the Near Future suite, read from their GitHub sources (ReStocked master; Near Future Exploration, Spacecraft, Construction, Electrical, Propulsion, Solar, Launch Vehicles, Aeronautics). RT's folder has patches for them, which DishNet's copy applies as they are (layer 2):
+
+| Mod | Antennas and command parts | How they're covered |
+|---|---|---|
+| ReStock | Stock's antennas and probes, new models, same part names | RT's stock configs. ReStock changes `ModuleDeployableAntenna`'s animation names, and DishNet keeps stock's module as the switch, so they follow. `RemoteTech_Restock_Antennas.cfg` moves RT's own Comm-32 and passive-antenna parts onto ReStock models |
+| ReStock+ | 4 antennas (fixed DTS-M1 and HG-55, the 4× HG-5 relay and its 1.11 copy); 3 drone cores; 4 crewed pods | `RemoteTech_RestockPlus_Antennas.cfg` for the antennas; the generic probe rule for the cores; nothing for the pods (crewed) |
+| Near Future Exploration | 18 antennas, 6 reflectors, 8 probe cores | `RemoteTech_NearFutureExploration_*.cfg` for all of them. Its feeds and reflectors: below |
+| Near Future Spacecraft | 9 command pods, all crewed but the Mk3-9 (`minimumCrew = 0`) | RT's patch names the Mk3-9 `mk3-9pod` and misses `command-mk3-9`; `Patches/NearFutureSpacecraft.cfg` does what it meant: `ModuleSPU`, no probe omni |
+| Near Future Construction | Octo-Girder drone core | `RemoteTech_NearFuture_Probes.cfg` |
+| Near Future Launch Vehicles | 2 drone cores | The generic probe rule |
+| Near Future Electrical, Propulsion, Solar, Aeronautics | None | — |
+
+None gets an auto antenna.
+
+**Near Future Exploration's reflectors:** a reflector part (`ModuleDeployableReflector`, with RT's `AddedRange`) adds range to a feed antenna (`ModuleAntennaFeed`) whose feed ray hits its dish, while the reflector is deployed. With RT present its own `ModuleDataTransmitterFeedeable` patches are skipped (`NEEDS[!RemoteTech]`), and the feed writes `Mode1DishRange + AddedRange × FeedScale` into `ModuleRTAntenna.Mode1DishRange` by reflection, as a `float`, which DishNet's field is. **Unloaded:** `ModuleRTAntenna` saves `Mode1DishRange` as it is at the save (`WorkingDishRange`), and an unloaded vessel's dish uses that when on, so the bonus holds while the vessel is unloaded (RT does the same with `RTDishRange`). It's never loaded back into the field, which a loaded vessel starts from the part's own range, as the feed expects; a vessel saved before the key existed uses the part's own.
+
 ### Every comm part in the set
 
 Stock (with both DLCs), RT's own parts (copied into DishNet), and the set's mods. Ranges are RT's. "Stock type" is the part's `antennaType`, kept for reference only: every antenna relays (§3), so the **DishNet relay** column is the comparison that decided it (yes = stock's relay type, or the relay-class part of RT's own set).
@@ -297,7 +315,7 @@ Stock (with both DLCs), RT's own parts (copied into DishNet), and the set's mods
 
 In order:
 1. **Mods with RT support** (RT's own folder, or the mod's `:NEEDS[RemoteTech]` files): their patches apply unchanged (layer 2 below). A patch file in `GameData/DishNet/Patches/<Mod>.cfg`, as LightLag's `Rules/` folder does, is only for a mod with no RT support, or to correct one.
-2. **The generic probe rule** (`Fallback.cfg`, `:LAST[DishNet]`): a part with `ModuleCommand`, `minimumCrew = 0` (or none given) and no `ModuleRTAntenna` or `ModuleRTAntennaPassive` gets the 3 km probe omni behind `unmannedTech`, with a `ModuleSPU`. Crewed parts get nothing, as in RT. Every stock probe core already has RT's own patch, so in practice this catches mods' probe cores.
+2. **The generic probe rule** (`Fallback.cfg`, `:LAST[DishNet]`): a part with `ModuleCommand`, `minimumCrew = 0` (or none given) and no `ModuleRTAntenna` or `ModuleRTAntennaPassive` gets the 3 km probe omni behind `unmannedTech`, with a `ModuleSPU`. Crewed parts get nothing, as in RT, and so does a part a patch marks `DishNetNoProbeOmni = true` (the Mk3-9 pod, below). Every stock probe core already has RT's own patch, so in practice this catches mods' probe cores.
 3. **The fallback for anything else** (`Fallback.cfg`, after the probe rule): a part with a `ModuleDataTransmitter` of type DIRECT or RELAY (or none given, stock's default DIRECT) and no DishNet antenna gets a `ModuleRTAntenna` with `auto = true`. When the part is first compiled, `ModuleRTAntenna.ApplyAuto` takes its numbers from that transmitter's type and power by RT's tiers (the transmitter is earlier among the part's modules, so it's loaded by then). It moves what the stock transmitter's `DeployFxModules` named, copied over by the same file, or else the part's `ModuleDeployableAntenna`:
 
    | Stock power | Becomes | Range | Cone | EC/s |
@@ -409,6 +427,7 @@ Two things follow:
   - **Level 3, deep space:** `max(250 Gm, 2 × the largest apoapsis of any body orbiting the sun)`, computed at load. That's 250 Gm in stock (Eeloo's apoapsis is 113.6 Gm), and more in OPM or KSRSS without a patch. Under Standard the vessel's own antenna is then the limit, so an 88-88 (40 Gm) or RA-100 (250 Gm) reaches the KSC directly.
   - A pack with a 4th Tracking Station level (OPM) gets the same deep-space value at 3 and 4.
 - **Consequence of a single deep-space station:** Kerbin's rotation (about 6 hours) carries the KSC out of sight of anything beyond the Kerbin system for roughly half of each day. Without relays near Kerbin, deep-space contact comes and goes on that cycle, as with RT's single Mission Control. LightLag's estimate (§8) predicts those windows.
+- **Played with OPM and MPE (2026-11-29):** OPM 2.2.12 and Minor Planets Expansion v1.1.1 need nothing from DishNet: no antenna scaling, no stations added, and OPM's own `OPM_RemoteTech.cfg` (the GigaDish at 800 Gm) applies through RT's pass. With OPM, MPE puts Soden on a 7.2 Tm, e = 0.841 orbit (apoapsis 13.3 Tm), so Mission Control's deep-space range is 26.5 Tm. Kept as is (decided 2026-11-29): under Standard the vessel's antenna is always the limit, so it only matters under Root, where it lengthens every link home. Ignoring eccentric orbits (Soden, the comet Geito) would give 1.35 Tm from Plock, if Root is ever used. OPM's fourth Tracking Station level (with Custom Barn Kit) counts as level 3.
 - **Not checked:** whether Kerbal Konstructs' ground stations (JNSQ, GPP) are `CommNetHome`s that DishNet sees, or need their own hook.
 
 ### Control from bases, and the Surface Uplink Array (decided 2026-11-27)

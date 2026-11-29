@@ -120,19 +120,25 @@ namespace DishNet.Modules
             return active && powered ? Mode1OmniRange : Mode0OmniRange;
         }
 
-        /// <summary>The dish range an unloaded vessel's antenna has, from its saved state, as <see cref="OmniUnloaded"/>.</summary>
+        /// <summary>
+        /// The dish range an unloaded vessel's antenna has, from its saved state, as
+        /// <see cref="OmniUnloaded"/>. When on, it's the range saved with the vessel (with a
+        /// reflector's bonus, say), or the part's own for a vessel saved before that was kept.
+        /// </summary>
         public double DishUnloaded(ProtoPartModuleSnapshot snapshot)
         {
             bool active = IsRTActive, powered = IsRTPowered, broken = IsRTBroken;
+            float working = Mode1DishRange;
             ConfigNode values = snapshot?.moduleValues;
             if (values != null)
             {
                 values.TryGetValue("IsRTActive", ref active);
                 values.TryGetValue("IsRTPowered", ref powered);
                 values.TryGetValue("IsRTBroken", ref broken);
+                if (Mode1DishRange > 0f) values.TryGetValue(WorkingDishKey, ref working);
             }
             if (broken) return 0.0;
-            return Math.Max(0.0, active && powered ? Mode1DishRange : Mode0DishRange);
+            return Math.Max(0.0, active && powered ? working : Mode0DishRange);
         }
 
         /// <summary>The target an unloaded vessel's dish has, from its saved state.</summary>
@@ -145,6 +151,20 @@ namespace DishNet.Modules
 
         /// <summary>Whether the antenna is on, powered and out, so its part's transmitter may send science.</summary>
         public bool CanTransmitScience => !IsRTBroken && IsRTActive && IsRTPowered && Extended;
+
+        /// <summary>
+        /// Saved key: the dish's range when on, as it was at the save (<see cref="Mode1DishRange"/>,
+        /// which another mod may raise in flight: Near Future Exploration's reflectors do), so an
+        /// unloaded vessel keeps it (<see cref="DishUnloaded"/>). Never loaded back into the
+        /// field, which stays the part's own range when the vessel loads.
+        /// </summary>
+        private const string WorkingDishKey = "WorkingDishRange";
+
+        public override void OnSave(ConfigNode node)
+        {
+            base.OnSave(node);
+            if (Mode1DishRange > 0f) node.SetValue(WorkingDishKey, Mode1DishRange, true);
+        }
 
         public override void OnLoad(ConfigNode node)
         {

@@ -82,7 +82,7 @@ GameData/DishNet/                packaging root (Plugins/ and DishNet.version ar
   Transmitters.cfg               :LAST[DishNet_Transmitters]: a transmitter from each antenna's TRANSMITTER block, stock's renamed
   Networks.cfg                   :LAST[DishNet]: ModuleDishNetNetwork on every command part
   RemoteTech/*.cfg               RemoteTech's configs for stock, its own parts and other mods, with RT's :FOR[RemoteTech] passes
-  Patches/<Mod>.cfg              DishNet's own patches for mods without RT support (BreakingGround, ExplorationPack, MKS)
+  Patches/<Mod>.cfg              DishNet's own patches for mods without RT support (BreakingGround, ExplorationPack, MKS, NearFutureSpacecraft)
   Parts/                         RemoteTech's parts, and DishNet's SurfaceUplink
   Localization/                  DishNet's strings, and RemoteTech's part strings
   Textures/                      the picker's toolbar icons (38 px stock, 24 px Blizzy)
