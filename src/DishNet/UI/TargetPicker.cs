@@ -4,9 +4,11 @@ using DishNet.Modules;
 using DishNet.Network;
 using KSP.Localization;
 using KSP.UI.Screens;
+using KSP.UI.TooltipTypes;
 using TMPro;
 using ToolbarControl_NS;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using static DishNet.UI.Widgets;
 
@@ -66,6 +68,20 @@ namespace DishNet.UI
         /// <summary>The networks whose members are all in one SOI: each lists its members under its own row (<see cref="NetworkGroup"/>).</summary>
         private readonly HashSet<Guid> _grouped = new HashSet<Guid>();
 
+        /// <summary>The vessel types the filter toggles, in its order; a type not here (a dropped part, a deployed ground part) is always listed.</summary>
+        private static readonly VesselType[] FilterTypes =
+            { VesselType.Relay, VesselType.Probe, VesselType.Ship, VesselType.Station, VesselType.Base, VesselType.Lander, VesselType.Rover, VesselType.Plane };
+        /// <summary>The vessel types filtered out, kept for the game session; the first window takes them from the map view's filter.</summary>
+        private static readonly HashSet<VesselType> HiddenTypes = new HashSet<VesselType>();
+        private static bool _typesFromMap;
+        private readonly List<(VesselType type, Image background, Graphic icon)> _typeButtons = new List<(VesselType, Image, Graphic)>();
+
+        private TMP_InputField _search;
+        /// <summary>What's typed in the search field, trimmed; empty lists everything.</summary>
+        private string _query = "";
+        private const string KeyLock = "DishNetTargetPickerKeys";
+        private bool _typing;
+
         /// <summary>A vessel the dish can target, as its row shows it.</summary>
         private struct VesselEntry
         {
@@ -105,6 +121,7 @@ namespace DishNet.UI
         {
             if (Instance == this) Instance = null;
             _block.Release();
+            if (_typing) InputLockManager.RemoveControlLock(KeyLock);
             if (_root != null) Destroy(_root);
             if (_toolbar != null)
             {
@@ -141,6 +158,8 @@ namespace DishNet.UI
         private void Show(ModuleRTAntenna dish)
         {
             if (_root == null && !Build()) return;
+            // A window opened afresh starts unsearched; switching dishes keeps the search.
+            if (!Visible && _search != null) _search.text = "";
             _dish = dish;
             _dishes.Clear();
             _dishes.AddRange(DishesOn(dish));
@@ -174,6 +193,14 @@ namespace DishNet.UI
                 _toolbar?.SetFalse(false);
             }
             _block.Update(_rect);
+            // Typing in the search field mustn't stage the vessel or toggle its groups.
+            bool typing = Visible && _search != null && _search.isFocused;
+            if (typing != _typing)
+            {
+                if (typing) InputLockManager.SetControlLock(ControlTypes.KEYBOARDINPUT, KeyLock);
+                else InputLockManager.RemoveControlLock(KeyLock);
+                _typing = typing;
+            }
             if (!Visible) return;
             if (_dish == null || _dish.part == null || !StillThere(_dish))
             {
@@ -220,6 +247,18 @@ namespace DishNet.UI
             _dishList = (RectTransform)dishes.transform;
             Rule(glass.transform);
 
+            GameObject filters = Group("Filters", glass.transform);
+            Horizontal(filters, 3f, new RectOffset(0, 0, 0, 0)).childAlignment = TextAnchor.MiddleLeft;
+            _search = InputField(filters.transform, Localizer.Format("#DishNet_Picker_Search"));
+            _search.GetComponent<LayoutElement>().flexibleWidth = 1f;
+            _search.onValueChanged.AddListener(text =>
+            {
+                _query = text.Trim();
+                if (_dish != null) Rebuild();
+            });
+            _search.onSubmit.AddListener(_ => LeaveSearch());
+            TypeFilters(filters.transform);
+
             _list = ScrollList(glass.transform, ListHeight);
             _root.SetActive(false);
             return true;
@@ -234,6 +273,7 @@ namespace DishNet.UI
             _dishRows.Clear();
             _rows.Clear();
             _aims.Clear();
+            RefreshTypes();
 
             foreach (ModuleRTAntenna dish in _dishes)
             {
@@ -252,38 +292,44 @@ namespace DishNet.UI
             Gather();
             Guid own = _dish.vessel != null ? _dish.vessel.id : Guid.Empty;
 
-            Section("#DishNet_Picker_Pinned");
-            TargetRow(DishTarget.None, 0, null);
-            TargetRow(DishTarget.ActiveVessel, 0, ActiveVesselIcon());
-            if (Stations.MissionControl != null) TargetRow(DishTarget.OfStation(Stations.MissionControl), 0, Icons.Station(true));
+            var pinned = new List<(DishTarget target, Sprite sprite, Color? color)> { (DishTarget.None, null, null), (DishTarget.ActiveVessel, ActiveVesselIcon(), null) };
+            if (Stations.MissionControl != null) pinned.Add((DishTarget.OfStation(Stations.MissionControl), Icons.Station(true), null));
             CelestialBody home = FlightGlobals.GetHomeBody();
-            if (home != null) TargetRow(DishTarget.OfBody(home), 0, Icons.Body, Icons.BodyColor(home));
+            if (home != null) pinned.Add((DishTarget.OfBody(home), Icons.Body, Icons.BodyColor(home)));
+            pinned.RemoveAll(p => !Matches(p.target.DisplayName));
+            if (pinned.Count > 0) Section("#DishNet_Picker_Pinned");
+            foreach (var (target, sprite, color) in pinned) TargetRow(target, 0, sprite, color);
 
-            Section("#DishNet_Picker_Bodies");
-            if (FlightGlobals.Bodies != null && FlightGlobals.Bodies.Count > 0) BodyRows(FlightGlobals.Bodies[0], 0, own);
+            CelestialBody root = FlightGlobals.Bodies != null && FlightGlobals.Bodies.Count > 0 ? FlightGlobals.Bodies[0] : null;
+            if (root != null && Listed(root, own))
+            {
+                Section("#DishNet_Picker_Bodies");
+                BodyRows(root, 0, own);
+            }
+            if (_rows.Count == 0) Size(Text("NoMatches", _list, Localizer.Format("#DishNet_Picker_NoMatches"), 12f, Grey).gameObject, -1f, 20f);
 
             RefreshMarks();
         }
 
         /// <summary>
         /// A body's row, and if its branch is open, its ground stations (the home body's), its
-        /// networks, the vessels in its SOI and its moons. Clicking the row only opens or closes the
-        /// branch; the row's Aim button picks the body, so opening a branch can't retarget the dish.
-        /// A network whose members are all in this SOI lists them under its own row, and they're not
-        /// listed again among the body's vessels.
+        /// networks, the vessels in its SOI of the types shown, and its moons. Clicking the row only
+        /// opens or closes the branch; the row's Aim button picks the body, so opening a branch can't
+        /// retarget the dish. A network whose members are all in this SOI lists them under its own
+        /// row, and they're not listed again among the body's vessels. While searching, only what
+        /// matches is listed, with the bodies above it, and every branch holding a match is open.
         /// </summary>
         private void BodyRows(CelestialBody body, int depth, Guid own)
         {
-            bool home = body == FlightGlobals.GetHomeBody();
+            if (!Listed(body, own)) return;
             _vessels.TryGetValue(body, out List<VesselEntry> vessels);
             _networksAt.TryGetValue(body, out List<Guid> networks);
-            bool hasChildren = body.orbitingBodies.Count > 0 || (vessels != null && vessels.Count > 0) || (networks != null && networks.Count > 0)
-                || (home && Stations.Names.Count > 0);
-            bool open = Expanded.Contains(body.name);
+            bool hasChildren = HasRows(body, own);
+            bool open = hasChildren && (Searching || Expanded.Contains(body.name));
             DishTarget target = DishTarget.OfBody(body);
             Button button = Row(_list, target.DisplayName, depth, hasChildren, open, Icons.Body, null, out Image background, out TextMeshProUGUI label, out Image icon);
             if (icon != null) icon.color = Icons.BodyColor(body);
-            if (hasChildren)
+            if (hasChildren && !Searching)
                 button.onClick.AddListener(() =>
                 {
                     if (!Expanded.Remove(body.name)) Expanded.Add(body.name);
@@ -293,15 +339,19 @@ namespace DishNet.UI
             _rows.Add((target.Id, background, label, null, false));
             if (!open) return;
 
-            if (home)
-                foreach (string station in Stations.Names) TargetRow(DishTarget.OfStation(station), depth + 1, Icons.Station(station == Stations.MissionControl));
+            if (body == FlightGlobals.GetHomeBody())
+                foreach (string station in Stations.Names)
+                {
+                    DishTarget at = DishTarget.OfStation(station);
+                    if (Matches(at.DisplayName)) TargetRow(at, depth + 1, Icons.Station(station == Stations.MissionControl));
+                }
             if (networks != null)
                 foreach (Guid network in networks)
                     if (_grouped.Contains(network)) NetworkGroup(network, vessels, depth + 1, own);
-                    else TargetRow(DishTarget.OfNetwork(network), depth + 1, Icons.Network);
+                    else if (Matches(DishTarget.OfNetwork(network).DisplayName)) TargetRow(DishTarget.OfNetwork(network), depth + 1, Icons.Network);
             if (vessels != null)
                 foreach (VesselEntry vessel in vessels)
-                    if (vessel.Id != own && !_grouped.Contains(vessel.Network))
+                    if (VesselListed(vessel, own))
                         TargetRow(DishTarget.OfVessel(vessel.Id), depth + 1, Icons.Vessel(vessel.Type), name: vessel.Name,
                             tag: vessel.Network != Guid.Empty ? DishNetworks.NameOf(vessel.Network) : null);
             foreach (CelestialBody moon in body.orbitingBodies) BodyRows(moon, depth + 1, own);
@@ -309,34 +359,183 @@ namespace DishNet.UI
 
         /// <summary>
         /// A network whose members are all in one SOI: its row, which opens and closes like a body's
-        /// (with an Aim button to pick it), and when open its members by name, without the network
-        /// tag. With no member to list (the dish's own vessel isn't), a plain row that picks it.
+        /// (with an Aim button to pick it), and when open its members of the types shown, by name,
+        /// without the network tag. With no member to list (the dish's own vessel isn't), a plain row
+        /// that picks it. While searching, a network whose name matches lists all those members,
+        /// and one that doesn't lists only the members that match.
         /// </summary>
         private void NetworkGroup(Guid network, List<VesselEntry> vessels, int depth, Guid own)
         {
-            var members = new List<VesselEntry>();
-            if (vessels != null)
-                foreach (VesselEntry vessel in vessels)
-                    if (vessel.Network == network && vessel.Id != own) members.Add(vessel);
+            List<VesselEntry> members = GroupMembers(network, vessels, own);
             DishTarget target = DishTarget.OfNetwork(network);
             if (members.Count == 0)
             {
-                TargetRow(target, depth, Icons.Network);
+                if (Matches(target.DisplayName)) TargetRow(target, depth, Icons.Network);
                 return;
             }
             string key = GroupKey(network);
-            bool open = Expanded.Contains(key);
+            bool open = Searching || Expanded.Contains(key);
             Button button = Row(_list, target.DisplayName, depth, true, open, Icons.Network, null, out Image background, out TextMeshProUGUI label, out Image icon);
-            button.onClick.AddListener(() =>
-            {
-                if (!Expanded.Remove(key)) Expanded.Add(key);
-                Rebuild();
-            });
+            if (!Searching)
+                button.onClick.AddListener(() =>
+                {
+                    if (!Expanded.Remove(key)) Expanded.Add(key);
+                    Rebuild();
+                });
             Aim(button, target);
             _rows.Add((target.Id, background, label, icon, true));
             if (!open) return;
             foreach (VesselEntry member in members)
                 TargetRow(DishTarget.OfVessel(member.Id), depth + 1, Icons.Vessel(member.Type), name: member.Name);
+        }
+
+        // ---- search and filters ----
+
+        private bool Searching => _query.Length > 0;
+
+        private bool Matches(string name) => !Searching || (name != null && name.IndexOf(_query, StringComparison.CurrentCultureIgnoreCase) >= 0);
+
+        private static bool Shown(VesselType type) => !HiddenTypes.Contains(type);
+
+        /// <summary>
+        /// Enter in the search field: done typing, so the field lets go and the vessel's keys work
+        /// again (its keyboard lock also shows as stock's purple staging light). Deselecting it also
+        /// keeps the same Enter, sent on as uGUI's submit, from focusing the field again.
+        /// </summary>
+        private void LeaveSearch()
+        {
+            _search.DeactivateInputField();
+            if (EventSystem.current != null && EventSystem.current.currentSelectedGameObject == _search.gameObject)
+                EventSystem.current.SetSelectedGameObject(null);
+        }
+
+        /// <summary>Whether <paramref name="body"/> is listed: always with no search; while searching, if it or anything under it matches.</summary>
+        private bool Listed(CelestialBody body, Guid own) => Matches(DishTarget.OfBody(body).DisplayName) || HasRows(body, own);
+
+        /// <summary>Whether anything is listed under <paramref name="body"/>: a ground station, network, vessel or moon that passes the search and the type filter.</summary>
+        private bool HasRows(CelestialBody body, Guid own)
+        {
+            if (body == FlightGlobals.GetHomeBody())
+                foreach (string station in Stations.Names)
+                    if (Matches(DishTarget.OfStation(station).DisplayName)) return true;
+            _vessels.TryGetValue(body, out List<VesselEntry> vessels);
+            if (_networksAt.TryGetValue(body, out List<Guid> networks))
+                foreach (Guid network in networks)
+                    if (Matches(DishTarget.OfNetwork(network).DisplayName) || (_grouped.Contains(network) && GroupMembers(network, vessels, own).Count > 0))
+                        return true;
+            if (vessels != null)
+                foreach (VesselEntry vessel in vessels)
+                    if (VesselListed(vessel, own)) return true;
+            foreach (CelestialBody moon in body.orbitingBodies)
+                if (Listed(moon, own)) return true;
+            return false;
+        }
+
+        /// <summary>Whether a vessel has its own row under its body: not the dish's vessel, not in a network group, of a shown type, and matching the search.</summary>
+        private bool VesselListed(VesselEntry vessel, Guid own) =>
+            vessel.Id != own && !_grouped.Contains(vessel.Network) && Shown(vessel.Type) && Matches(vessel.Name);
+
+        /// <summary>A grouped network's members listed under it: of a shown type, and while searching, all of them if the network's name matches, else those whose names do.</summary>
+        private List<VesselEntry> GroupMembers(Guid network, List<VesselEntry> vessels, Guid own)
+        {
+            bool all = Matches(DishTarget.OfNetwork(network).DisplayName);
+            var members = new List<VesselEntry>();
+            if (vessels != null)
+                foreach (VesselEntry vessel in vessels)
+                    if (vessel.Network == network && vessel.Id != own && Shown(vessel.Type) && (all || Matches(vessel.Name)))
+                        members.Add(vessel);
+            return members;
+        }
+
+        /// <summary>
+        /// The type toggles beside the search field, one per <see cref="FilterTypes"/> entry with
+        /// stock's map icon for it (its first letters before a flight scene has given the icons) and
+        /// its name as a tooltip. The first window of the game session starts them from the map
+        /// view's filter.
+        /// </summary>
+        private void TypeFilters(Transform parent)
+        {
+            if (!_typesFromMap)
+            {
+                _typesFromMap = true;
+                MapViewFiltering.VesselTypeFilter map = MapViewFiltering.vesselTypeFilter;
+                if (map != MapViewFiltering.VesselTypeFilter.None)
+                    foreach (VesselType type in FilterTypes)
+                        if ((map & MapFilter(type)) == 0) HiddenTypes.Add(type);
+            }
+            Tooltip_Text tips = TooltipPrefab();
+            foreach (VesselType type in FilterTypes)
+            {
+                VesselType one = type;
+                GameObject go = Panel("Type", parent, Choice);
+                Size(go, 20f, 20f);
+                Button button = GlassButton(go);
+                Graphic icon;
+                Sprite sprite = Icons.Vessel(type);
+                if (sprite != null)
+                {
+                    GameObject iconGo = Group("Icon", go.transform);
+                    var rect = (RectTransform)iconGo.transform;
+                    rect.anchorMin = Vector2.zero;
+                    rect.anchorMax = Vector2.one;
+                    rect.offsetMin = new Vector2(2f, 2f);
+                    rect.offsetMax = new Vector2(-2f, -2f);
+                    var image = iconGo.AddComponent<Image>();
+                    image.sprite = sprite;
+                    image.preserveAspect = true;
+                    image.raycastTarget = false;
+                    icon = image;
+                }
+                else
+                {
+                    Horizontal(go, 0f, new RectOffset(0, 0, 0, 0)).childAlignment = TextAnchor.MiddleCenter;
+                    TextMeshProUGUI letters = Text("Letters", go.transform, type.ToString().Substring(0, 2), 10f, Green);
+                    letters.alignment = TextAlignmentOptions.Center;
+                    icon = letters;
+                }
+                button.onClick.AddListener(() =>
+                {
+                    if (!HiddenTypes.Remove(one)) HiddenTypes.Add(one);
+                    if (_dish != null) Rebuild();
+                });
+                Tooltip(go, tips, Localizer.Format(type.displayDescription()));
+                _typeButtons.Add((type, go.GetComponent<Image>(), icon));
+            }
+        }
+
+        /// <summary>Lights the toggles of the types shown; a hidden type's icon is faint.</summary>
+        private void RefreshTypes()
+        {
+            foreach (var (type, background, icon) in _typeButtons)
+            {
+                bool shown = Shown(type);
+                background.color = shown ? Chosen : Choice;
+                icon.color = shown ? Green : new Color(Grey.r, Grey.g, Grey.b, 0.4f);
+            }
+        }
+
+        private static MapViewFiltering.VesselTypeFilter MapFilter(VesselType type)
+        {
+            switch (type)
+            {
+                case VesselType.Relay: return MapViewFiltering.VesselTypeFilter.Relay;
+                case VesselType.Probe: return MapViewFiltering.VesselTypeFilter.Probes;
+                case VesselType.Ship: return MapViewFiltering.VesselTypeFilter.Ships;
+                case VesselType.Station: return MapViewFiltering.VesselTypeFilter.Stations;
+                case VesselType.Base: return MapViewFiltering.VesselTypeFilter.Bases;
+                case VesselType.Lander: return MapViewFiltering.VesselTypeFilter.Landers;
+                case VesselType.Rover: return MapViewFiltering.VesselTypeFilter.Rovers;
+                case VesselType.Plane: return MapViewFiltering.VesselTypeFilter.Plane;
+                default: return MapViewFiltering.VesselTypeFilter.All;
+            }
+        }
+
+        /// <summary>Stock's tooltip prefab, from any tooltip in the scene; null leaves the toggles without tooltips.</summary>
+        private static Tooltip_Text TooltipPrefab()
+        {
+            foreach (TooltipController_Text tip in FindObjectsOfType<TooltipController_Text>())
+                if (tip.prefab != null) return tip.prefab;
+            return null;
         }
 
         /// <summary>A network group's key in <see cref="Expanded"/>, beside the bodies' names.</summary>

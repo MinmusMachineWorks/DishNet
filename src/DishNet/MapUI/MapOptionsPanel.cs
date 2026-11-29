@@ -103,14 +103,16 @@ namespace DishNet.MapUI
             return true;
         }
 
-        /// <summary>A line of choices: its label on the left (with the tooltip), then a button per choice; picking one sets it and saves.</summary>
+        /// <summary>A line of choices: its label on the left (the tooltip shows over the label only), then a button per choice; picking one sets it and saves.</summary>
         private void Choices(Transform parent, string label, string tip, string[] names, Func<int> current, Action<int> pick)
         {
             GameObject row = Group("Line", parent);
             Horizontal(row, 4f, new RectOffset(0, 0, 0, 0)).childAlignment = TextAnchor.MiddleLeft;
+            // The tooltip is on the name alone, sized to its text, not on the choices or the gap before them.
             TextMeshProUGUI text = Text("Label", row.transform, Localizer.Format(label), 12f, Dim, FontStyles.UpperCase);
-            text.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
-            Tooltip(row, _tooltipPrefab, Localizer.Format(tip));
+            text.raycastTarget = true;
+            Tooltip(text.gameObject, _tooltipPrefab, Localizer.Format(tip));
+            Group("Space", row.transform).AddComponent<LayoutElement>().flexibleWidth = 1f;
 
             var backgrounds = new Image[names.Length];
             var labels = new TextMeshProUGUI[names.Length];

@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using System.Linq;
 using KSP.UI;
 using KSP.UI.TooltipTypes;
@@ -221,6 +222,46 @@ namespace DishNet.UI
             return t;
         }
 
+        /// <summary>A one-line text field of dark glass with a thin border, showing <paramref name="placeholder"/> while empty.</summary>
+        public static TMP_InputField InputField(Transform parent, string placeholder)
+        {
+            GameObject go = Panel("Field", parent, Choice);
+            Size(go, -1f, 20f);
+            go.AddComponent<Outline>().effectColor = Border;
+
+            GameObject area = Group("TextArea", go.transform);
+            var areaRect = (RectTransform)area.transform;
+            areaRect.anchorMin = Vector2.zero;
+            areaRect.anchorMax = Vector2.one;
+            areaRect.offsetMin = new Vector2(6f, 1f);
+            areaRect.offsetMax = new Vector2(-6f, -1f);
+            area.AddComponent<RectMask2D>();
+
+            TextMeshProUGUI hint = Text("Placeholder", area.transform, placeholder, 12f, Grey, FontStyles.Italic);
+            TextMeshProUGUI text = Text("Text", area.transform, "", 12f, Green);
+            foreach (TextMeshProUGUI t in new[] { hint, text })
+            {
+                var rect = (RectTransform)t.transform;
+                rect.anchorMin = Vector2.zero;
+                rect.anchorMax = Vector2.one;
+                rect.offsetMin = rect.offsetMax = Vector2.zero;
+            }
+
+            var field = go.AddComponent<TMP_InputField>();
+            field.textViewport = areaRect;
+            field.textComponent = text;
+            field.placeholder = hint;
+            if (Font != null) field.fontAsset = Font;
+            field.pointSize = 12f;
+            field.lineType = TMP_InputField.LineType.SingleLine;
+            field.characterLimit = 40;
+            field.customCaretColor = true;
+            field.caretColor = Green;
+            field.selectionColor = new Color(Dim.r, Dim.g, Dim.b, 0.5f);
+            field.targetGraphic = go.GetComponent<Image>();
+            return field;
+        }
+
         /// <summary>A small button of dark glass with its label centered, brighter under the pointer.</summary>
         public static Button ChoiceButton(Transform parent, string label, out TextMeshProUGUI text)
         {
@@ -302,7 +343,10 @@ namespace DishNet.UI
             return button;
         }
 
-        /// <summary>Gives <paramref name="go"/> stock's tooltip; it needs an image to catch the pointer, so a clear one is added if it has none.</summary>
+        /// <summary>
+        /// Gives <paramref name="go"/> stock's tooltip, its text wrapped (<see cref="Wrap"/>); it
+        /// needs an image to catch the pointer, so a clear one is added if it has none.
+        /// </summary>
         public static void Tooltip(GameObject go, Tooltip_Text prefab, string text)
         {
             if (prefab == null) return;
@@ -310,7 +354,40 @@ namespace DishNet.UI
             var tooltip = go.AddComponent<TooltipController_Text>();
             tooltip.prefab = prefab;
             tooltip.RequireInteractable = false;
-            tooltip.SetText(text);
+            tooltip.SetText(Wrap(text));
+        }
+
+        /// <summary>
+        /// Breaks <paramref name="text"/> into lines of at most <paramref name="width"/> characters
+        /// at spaces, keeping its own line breaks. Stock's tooltip sizes itself to one line of its
+        /// text, so a long tip would otherwise run off the screen (seen in game 2026-11-28).
+        /// </summary>
+        public static string Wrap(string text, int width = 60)
+        {
+            if (string.IsNullOrEmpty(text) || text.Length <= width) return text;
+            var wrapped = new StringBuilder(text.Length + 8);
+            string[] lines = text.Split('\n');
+            for (int l = 0; l < lines.Length; l++)
+            {
+                if (l > 0) wrapped.Append('\n');
+                int length = 0;
+                foreach (string word in lines[l].Split(' '))
+                {
+                    if (length > 0 && length + 1 + word.Length > width)
+                    {
+                        wrapped.Append('\n');
+                        length = 0;
+                    }
+                    else if (length > 0)
+                    {
+                        wrapped.Append(' ');
+                        length++;
+                    }
+                    wrapped.Append(word);
+                    length += word.Length;
+                }
+            }
+            return wrapped.ToString();
         }
 
         /// <summary>Drags a window by its header, kept on screen; tells <see cref="Moved"/> where it ended up.</summary>

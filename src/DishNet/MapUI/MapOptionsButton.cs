@@ -98,7 +98,7 @@ namespace DishNet.MapUI
             _options = Icon(globe, "DishNetMapOptions", 2, out Image optionsIcon, out TooltipController_Text optionsTip, out Button button);
             optionsIcon.sprite = Options();
             optionsIcon.color = IconColor;
-            optionsTip?.SetText(Localizer.Format("#DishNet_Map_Button"));
+            optionsTip?.SetText(UI.Widgets.Wrap(Localizer.Format("#DishNet_Map_Button")));
             _panel = new MapOptionsPanel(prefab);
             var optionsRect = (RectTransform)_options.transform;
             if (button == null) button = _options.AddComponent<Button>();
@@ -179,7 +179,7 @@ namespace DishNet.MapUI
             bool cones = MapOptions.Current.Cones;
             _conesIcon.sprite = Cone();
             _conesIcon.color = cones ? IconColor : OffColor;
-            _conesTip?.SetText(Localizer.Format("#DishNet_Map_ConesButton", ConeName(cones)));
+            _conesTip?.SetText(UI.Widgets.Wrap(Localizer.Format("#DishNet_Map_ConesButton", ConeName(cones))));
         }
 
         private static string ConeName(bool cones) => Localizer.Format(cones ? "#DishNet_Map_On" : "#DishNet_Map_Off");

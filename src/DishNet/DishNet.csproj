@@ -26,9 +26,12 @@
 
   <!-- The target picker's toolbar button, on stock's toolbar or Blizzy's. CI installs it through CKAN. -->
   <ItemGroup>
-    <ModReference Include="ToolbarControl">
+    <!-- The name is the one in ToolbarControl.dll's own KSPAssembly attribute, which KSPBuildTools puts in
+         DishNet's KSPAssemblyDependency; KSP skips DishNet.dll if no loaded assembly has that name. -->
+    <ModReference Include="ToolbarController">
       <DLLPath>GameData/001_ToolbarControl/Plugins/ToolbarControl.dll</DLLPath>
       <CKANIdentifier>ToolbarController</CKANIdentifier>
+      <KSPAssemblyVersion>1.0</KSPAssemblyVersion>
     </ModReference>
   </ItemGroup>
 
