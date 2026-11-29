@@ -5,7 +5,7 @@ Instructions for AI coding agents (and humans) working in this repo.
 ## What this project is
 
 **DishNet** is a KSP 1.12 mod that replaces CommNet's network with RemoteTech's rules:
-- omnis, and later dishes, with fixed ranges;
+- omnis and dishes with fixed ranges;
 - RemoteTech's part modules and configs;
 - ground stations that grow with the Tracking Station.
 
@@ -50,20 +50,34 @@ src/DishNet/                     DishNet.dll
   Network/DishNetwork.cs         link rule per pair, path search with the distance tie-break, nearest control source
   Network/LinkRule.cs            range (shorter end) and strength curve
   Network/DishNode.cs            a vessel's node: its omnis and its dishes
-  Network/DishTarget.cs          dish targets: RT's Guids, names, the button's cycle
+  Network/DishTarget.cs          dish targets: RT's Guids, names, networks, the button's cycle
+  Network/Networks.cs            DishNetworks scenario: the save's network names and ids
+  Network/AntennaTiers.cs        RT's power tiers, for auto antennas and the Breaking Ground station dish
   Network/Stations.cs            ground-station ranges by name and Tracking Station level
+  Network/RebuildStats.cs        the rebuild-cost log line (statsSeconds in DishNet.cfg)
   Network/DishRangeModel.cs      the IRangeModel stock's code still asks
   Vessel/DishNetVessel.cs        CommNetVessel subclass: antennas, command stations, science gating, command path
   Modules/ModuleRTAntenna.cs     RemoteTech's switchable antenna: omni or dish, with its target button
   Modules/ModuleRTAntennaPassive.cs   always-on omni behind a tech
   Modules/ModuleSPU.cs           ModuleSPU (command-station keys) and ModuleSPUPassive (marker)
   Modules/ModuleDishNetTransmitter.cs stock's transmitter on every DishNet-antenna part; the shared part-menu section
+  Modules/ModuleSurfaceUplink.cs the Surface Uplink Array: landed-only omni, command or home station when staffed
+  Modules/ModuleDishNetNetwork.cs on command parts: the vessel's network and its "Network:" button
+  Modules/ModuleDeployedDish.cs  on Breaking Ground's central station: the dish its cluster's HG-48 gives it
+  MapUI/DishNetUI.cs             CommNetUI subclass: the map's link lines, dish cones and target lines, pooled LineRenderers
+  MapUI/MapOptions.cs            what the map draws per layer, saved in GameData/DishNet/PluginData/MapOptions.cfg
+  MapUI/MapOptionsButton.cs      the cone and options icons in the comms row, beside stock's map-mode globe
+  MapUI/MapOptionsPanel.cs       the map options panel (uGUI, LightLag's flight-computer look)
+  PartCheck.cs                   first main menu: logs DishNet-antenna parts, auto antennas, missing transmitters
   Integration/LightLagHook.cs    gives LightLag the command path, by reflection
 GameData/DishNet/                packaging root (Plugins/ and DishNet.version are build outputs, gitignored)
   DishNet.cfg                    DISHNET_SETTINGS
-  Transmitters.cfg               adds a transmitter from each antenna's TRANSMITTER block
-  RemoteTech/*.cfg               RemoteTech's stock-part and own-part configs, pass renamed to :FOR[DishNet]
-  Parts/                         RemoteTech's parts
+  Fallback.cfg                   :LAST[DishNet]: the generic probe omni and the auto antenna for parts with no RT support
+  Transmitters.cfg               :LAST[DishNet_Transmitters]: a transmitter from each antenna's TRANSMITTER block, stock's renamed
+  Networks.cfg                   :LAST[DishNet]: ModuleDishNetNetwork on every command part
+  RemoteTech/*.cfg               RemoteTech's configs for stock, its own parts and other mods, with RT's :FOR[RemoteTech] passes
+  Patches/<Mod>.cfg              DishNet's own patches for mods without RT support (BreakingGround, ExplorationPack, MKS)
+  Parts/                         RemoteTech's parts, and DishNet's SurfaceUplink
   Localization/                  DishNet's strings, and RemoteTech's part strings
 docs/DESIGN.md                   design, decisions, milestones
 ckan/metadata.json               CKAN metadata template for the shared release workflow

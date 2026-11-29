@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using CommNet;
 using DishNet.Modules;
@@ -10,7 +11,8 @@ namespace DishNet.Vessel
     /// A vessel's CommNet module. Stock still works out control points (crew, <c>multiHop</c>)
     /// and stock antenna power; this class adds the vessel's DishNet antennas (omnis, and dishes
     /// with their cones and targets) to its node, RT
-    /// command stations, science gating by antenna, and the command path (docs/DESIGN.md §7).
+    /// command stations, Surface Uplinks (a command station, or a home station when staffed for
+    /// science), science gating by antenna, and the command path (docs/DESIGN.md §7).
     /// </summary>
     public class DishNetVessel : CommNetVessel
     {
@@ -20,6 +22,9 @@ namespace DishNet.Vessel
         /// The path commands come along: to the nearest control source under "Commands from:
         /// Nearest station", or <see cref="CommNetVessel.ControlPath"/> under "Home station
         /// first". Empty with no connection. LightLag measures its delay along this path.
+        /// <para>Stock works an unloaded vessel's control out once, so on an unloaded vessel (other
+        /// than the Tracking Station's camera vessel) this is the path when it unloaded or the scene
+        /// started; <see cref="FindCommandPath"/> works it out now.</para>
         /// </summary>
         public CommPath CommandPath => _commandPath;
 
@@ -48,6 +53,17 @@ namespace DishNet.Vessel
                 GameEvents.onPlanetariumTargetChanged.Add(OnMapFocusChange);
         }
 
+        /// <summary>Adds a dish; a network-targeting one keeps the member the network aimed it at (<see cref="DishNetwork.AimNode"/>).</summary>
+        private static void AddDish(DishNode node, double range, double cosHalfAngle, DishTarget target, long key) =>
+            node.Dishes.Add(new Dish
+            {
+                Range = range,
+                CosHalfAngle = cosHalfAngle,
+                Target = target,
+                Key = key,
+                Aim = target.Kind == TargetKind.Network ? DishNetwork.Instance?.AimNode(key) : null,
+            });
+
         protected override void UpdateComm()
         {
             base.UpdateComm();
@@ -57,7 +73,8 @@ namespace DishNet.Vessel
             double omni = 0.0, omniTotal = 0.0;
             node.Dishes.Clear();
             bool anyActive = false;
-            bool commandStation = false;
+            bool commandStation = false, uplinkHome = false;
+            Guid network = Guid.Empty;
             int pilots = -1;
             bool loaded = vessel.loaded;
             int count = loaded ? vessel.Parts.Count : vessel.protoVessel.protoPartSnapshots.Count;
@@ -66,6 +83,7 @@ namespace DishNet.Vessel
                 ProtoPartSnapshot snapshot = loaded ? null : vessel.protoVessel.protoPartSnapshots[p];
                 Part part = loaded ? vessel.Parts[p] : snapshot.partInfo?.partPrefab;
                 if (part == null) continue;
+                uint flightId = loaded ? part.flightID : snapshot.flightID;
                 for (int m = 0; m < part.Modules.Count; m++)
                 {
                     PartModule module = part.Modules[m];
@@ -78,13 +96,27 @@ namespace DishNet.Vessel
                         if (dish > 0.0)
                         {
                             anyActive = true;
-                            node.Dishes.Add(new Dish
-                            {
-                                Range = dish,
-                                CosHalfAngle = antenna.CosHalfAngle,
-                                Target = loaded ? antenna.Target : antenna.TargetUnloaded(saved),
-                            });
+                            AddDish(node, dish, antenna.CosHalfAngle, loaded ? antenna.Target : antenna.TargetUnloaded(saved), Dish.KeyOf(flightId, m));
                         }
+                    }
+                    else if (module is ModuleDeployedDish deployed)
+                    {
+                        uint stationId = loaded ? part.persistentId : snapshot.persistentId;
+                        if (ModuleDeployedDish.ClusterDish(stationId, out TierAntenna tier))
+                        {
+                            if (tier.Dish > 0.0)
+                            {
+                                anyActive = true;
+                                ProtoPartModuleSnapshot saved = loaded ? null : snapshot.FindModule(module, m);
+                                AddDish(node, tier.Dish, Math.Cos(tier.Angle * 0.5 * Math.PI / 180.0),
+                                    loaded ? deployed.Target : deployed.TargetUnloaded(saved), Dish.KeyOf(flightId, m));
+                            }
+                            else range = tier.Omni;
+                        }
+                    }
+                    else if (module is ModuleDishNetNetwork member && network == Guid.Empty)
+                    {
+                        network = loaded ? member.Network : ModuleDishNetNetwork.NetworkUnloaded(snapshot.FindModule(module, m));
                     }
                     else if (module is ModuleRTAntennaPassive passive)
                         range = passive.Omni;
@@ -92,6 +124,17 @@ namespace DishNet.Vessel
                     {
                         if (pilots < 0) pilots = CountPilots();
                         commandStation = pilots >= spu.PilotsNeeded;
+                    }
+                    else if (module is ModuleSurfaceUplink uplink)
+                    {
+                        ProtoPartModuleSnapshot saved = loaded ? null : snapshot.FindModule(module, m);
+                        if (loaded ? uplink.Working : uplink.WorkingUnloaded(saved, vessel))
+                        {
+                            range = uplink.OmniRange;
+                            uplink.Staffing(vessel, out bool command, out bool science, out _, out _);
+                            commandStation |= command;
+                            uplinkHome |= science;
+                        }
                     }
                     if (range > 0.0)
                     {
@@ -104,7 +147,11 @@ namespace DishNet.Vessel
 
             node.OmniRange = omni;
             node.OmniTotal = omniTotal;
+            node.NetworkId = network;
             hasScienceAntenna = anyActive;
+            // A staffed science Uplink makes the vessel a home station (§7). Stock never sets a
+            // vessel's isHome, so it's set here on every update.
+            node.isHome = uplinkHome;
             if (commandStation)
             {
                 node.isControlSource = true;
@@ -129,15 +176,39 @@ namespace DishNet.Vessel
             return changed;
         }
 
+        /// <summary>
+        /// The command path from <paramref name="comm"/> on the network as it is now, chosen as
+        /// <see cref="CommandPath"/> is, into <paramref name="path"/> (empty with none);
+        /// <paramref name="scratch"/> holds stock's control path along the way.
+        /// </summary>
+        public static void FindCommandPath(CommNode comm, CommPath path, CommPath scratch)
+        {
+            path.Clear();
+            if (comm?.Net == null) return;
+            CommandsFrom mode = DishNetParams.Current?.commandsFrom ?? CommandsFrom.NearestStation;
+            if (mode == CommandsFrom.NearestStation && comm.Net is DishNetwork net && net.FindNearestControlSource(comm, path)) return;
+            path.Clear();
+            scratch.Clear();
+            if (!comm.Net.FindHome(comm, scratch)) comm.Net.FindClosestControlSource(comm, scratch);
+            if (scratch.signal == CommNet.SignalStrength.None) return;
+            path.AddRange(scratch);
+            path.UpdateFromPath();
+        }
+
         private void UpdateCommandPath()
         {
+            long start = RebuildStats.Now;
             _commandPath.Clear();
-            if (!IsConnected || comm == null) return;
-            CommandsFrom mode = DishNetParams.Current?.commandsFrom ?? CommandsFrom.NearestStation;
-            if (mode == CommandsFrom.NearestStation && comm.Net is DishNetwork net && net.FindNearestControlSource(comm, _commandPath))
-                return;
-            _commandPath.AddRange(controlPath);
-            _commandPath.UpdateFromPath();
+            if (IsConnected && comm != null)
+            {
+                CommandsFrom mode = DishNetParams.Current?.commandsFrom ?? CommandsFrom.NearestStation;
+                if (!(mode == CommandsFrom.NearestStation && comm.Net is DishNetwork net && net.FindNearestControlSource(comm, _commandPath)))
+                {
+                    _commandPath.AddRange(controlPath);
+                    _commandPath.UpdateFromPath();
+                }
+            }
+            RebuildStats.CommandPath(start);
         }
 
         /// <summary>
@@ -173,6 +244,7 @@ namespace DishNet.Vessel
             {
                 if (part.Modules[m] is ModuleRTAntenna antenna && antenna.CanTransmitScience) return true;
                 if (part.Modules[m] is ModuleRTAntennaPassive passive && passive.Omni > 0.0) return true;
+                if (part.Modules[m] is ModuleSurfaceUplink uplink && uplink.Working) return true;
             }
             return false;
         }

@@ -36,12 +36,12 @@ namespace DishNet
             psm = psm ?? StockScenario();
             if (psm != null)
             {
-                Log.Info("moving stock CommNetScenario out of play");
+                Log.Detail("moving stock CommNetScenario out of play");
                 psm.SetTargetScenes(new[] { GameScenes.CREDITS });
             }
             if (CommNetScenario.Instance != null && !(CommNetScenario.Instance is DishNetScenario))
             {
-                Log.Info("removing the running stock CommNetScenario");
+                Log.Detail("removing the running stock CommNetScenario");
                 ScenarioRunner.RemoveModule(CommNetScenario.Instance);
             }
         }

@@ -17,6 +17,8 @@ namespace DishNet.Network
         Vessel,
         /// <summary>A ground station, by its node name.</summary>
         Station,
+        /// <summary>A network (<see cref="DishNetworks"/>): one member at a time.</summary>
+        Network,
     }
 
     /// <summary>
@@ -28,6 +30,8 @@ namespace DishNet.Network
     /// read the same.</item>
     /// <item>Mission Control is RemoteTech's Mission Control Guid. Any other ground station gets a
     /// Guid made from its node name the same way.</item>
+    /// <item>A network is its id from the save (<see cref="DishNetworks"/>), which RemoteTech would
+    /// read as an unknown vessel.</item>
     /// <item>An empty string (a dish never targeted) is the home body.</item>
     /// </list>
     /// </summary>
@@ -57,6 +61,7 @@ namespace DishNet.Network
         public static DishTarget OfBody(CelestialBody body) => new DishTarget(TargetKind.Body, BodyId(body), body);
         public static DishTarget OfVessel(Guid id) => new DishTarget(TargetKind.Vessel, id);
         public static DishTarget OfStation(string name) => new DishTarget(TargetKind.Station, StationId(name), station: name);
+        public static DishTarget OfNetwork(Guid id) => new DishTarget(TargetKind.Network, id);
 
         /// <summary>The home body, the target of a dish nobody has targeted yet.</summary>
         public static DishTarget Home
@@ -84,9 +89,12 @@ namespace DishNet.Network
             else if (id == MissionControlId) target = Stations.MissionControl != null ? OfStation(Stations.MissionControl) : new DishTarget(TargetKind.Station, id);
             else if (BodyById(id) is CelestialBody body) target = OfBody(body);
             else if (Stations.ByGuid(id) is string station) target = OfStation(station);
+            else if (DishNetworks.Has(id)) target = OfNetwork(id);
             else target = OfVessel(id);
-            // A station target read before the stations were known stays unresolved; don't keep it.
-            if (target.Kind != TargetKind.Station || target.Station != null) Parsed[saved] = target;
+            // Kept: bodies, the active vessel, none, and stations once the stations are known. Not
+            // kept: vessels and networks, since a network made later can have an id read before.
+            bool keep = target.Kind == TargetKind.Station ? target.Station != null : target.Kind != TargetKind.Vessel && target.Kind != TargetKind.Network;
+            if (keep) Parsed[saved] = target;
             return target;
         }
 
@@ -118,6 +126,7 @@ namespace DishNet.Network
                 {
                     case TargetKind.ActiveVessel: return Localizer.Format("#DishNet_Target_ActiveVessel");
                     case TargetKind.Body: return Body.displayName.LocalizeRemoveGender();
+                    case TargetKind.Network: return DishNetworks.NameOf(Id) ?? Localizer.Format("#DishNet_Target_None");
                     case TargetKind.Station:
                         return Station != null ? Stations.DisplayName(Station) : Localizer.Format("#DishNet_Target_MissionControl");
                     case TargetKind.Vessel:
@@ -132,12 +141,13 @@ namespace DishNet.Network
 
         /// <summary>
         /// Every target a dish on <paramref name="own"/> can pick, in the order the part-menu button
-        /// cycles them: the active vessel; ground stations, Mission Control first; bodies, each
-        /// planet followed by its moons; other vessels by name; then no target.
+        /// cycles them: the active vessel; networks by name; ground stations, Mission Control first;
+        /// bodies, each planet followed by its moons; other vessels by name; then no target.
         /// </summary>
         public static List<DishTarget> All(Guid own)
         {
             var list = new List<DishTarget> { ActiveVessel };
+            foreach (KeyValuePair<Guid, string> network in DishNetworks.All()) list.Add(OfNetwork(network.Key));
             if (Stations.Names.Count == 0) list.Add(new DishTarget(TargetKind.Station, MissionControlId));
             foreach (string station in Stations.Names) list.Add(OfStation(station));
             if (FlightGlobals.Bodies != null && FlightGlobals.Bodies.Count > 0)

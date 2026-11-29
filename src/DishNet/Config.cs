@@ -25,6 +25,23 @@ namespace DishNet
         /// <summary>Mission Control's top-level range is at least this many times the largest apoapsis of a body orbiting the sun.</summary>
         public static double DeepSpaceApoapsisFactor = 2.0;
 
+        /// <summary>Seconds of real time between rebuild-cost log lines (<see cref="Network.RebuildStats"/>); 0 turns them off.</summary>
+        public static double StatsSeconds = 60.0;
+
+        /// <summary>The least real time between two rebuilds stock's timer starts, in seconds; 0 leaves stock's timer as it is.</summary>
+        public static float MinRebuildSeconds = 0.1f;
+
+        /// <summary>Whether <see cref="Log.Detail"/> lines and the rebuild-cost line are logged (<c>debug</c>).</summary>
+        public static bool DebugLog
+        {
+            get
+            {
+                if (!_loaded) Load();
+                return _debug;
+            }
+        }
+        private static bool _debug;
+
         private static bool _loaded;
 
         /// <summary>Reads the node, if it hasn't been read yet.</summary>
@@ -46,10 +63,14 @@ namespace DishNet
             Read(node, "stationRangeLevel3", ref StationRangeLevel3);
             Read(node, "deepSpaceMinimum", ref DeepSpaceMinimum);
             Read(node, "deepSpaceApoapsisFactor", ref DeepSpaceApoapsisFactor);
+            Read(node, "statsSeconds", ref StatsSeconds);
+            node.TryGetValue("minRebuildSeconds", ref MinRebuildSeconds);
+            MinRebuildSeconds = Math.Max(0f, MinRebuildSeconds);
+            node.TryGetValue("debug", ref _debug);
             StrengthKnee = Math.Max(0.0, Math.Min(0.99, StrengthKnee));
             StrengthPower = Math.Max(0.1, StrengthPower);
             _loaded = true;
-            Log.Info($"settings: knee {StrengthKnee}, power {StrengthPower}, stations {StationRangeLevel1:E2}/{StationRangeLevel2:E2}/{StationRangeLevel3:E2} m");
+            Log.Info($"settings: knee {StrengthKnee}, power {StrengthPower}, stations {StationRangeLevel1:E2}/{StationRangeLevel2:E2}/{StationRangeLevel3:E2} m, debug {(_debug ? "on" : "off")}");
         }
 
         private static void Read(ConfigNode node, string key, ref double value)

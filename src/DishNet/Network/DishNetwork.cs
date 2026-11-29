@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using CommNet;
+using KSP.UI.Screens;
 
 namespace DishNet.Network
 {
@@ -12,6 +13,24 @@ namespace DishNet.Network
     public class DishNetwork : CommNetwork
     {
         /// <summary>The running network, or null when DishNet's network isn't up.</summary>
+        /// <summary>
+        /// The vessel an "active vessel" target follows, and the map's focused vessel (§4): the
+        /// active vessel in flight; in the Tracking Station, the selected vessel while the camera is
+        /// on it, and none otherwise. Stock has no way to deselect there, so moving the camera to a
+        /// body stands in for it.
+        /// </summary>
+        public static global::Vessel FocusedVessel()
+        {
+            if (FlightGlobals.ActiveVessel != null) return FlightGlobals.ActiveVessel;
+            if (HighLogic.LoadedScene != GameScenes.TRACKSTATION) return null;
+            global::Vessel selected = SpaceTracking.Instance != null ? SpaceTracking.Instance.SelectedVessel : null;
+            MapObject focus = PlanetariumCamera.fetch != null ? PlanetariumCamera.fetch.target : null;
+            return selected != null && focus != null && focus.vessel == selected ? selected : null;
+        }
+
+        /// <summary>Counts network updates, so a caller can tell its copy of a path is from an older one.</summary>
+        public int Version { get; private set; }
+
         public static DishNetwork Instance => CommNetNetwork.Instance != null ? CommNetNetwork.Instance.CommNet as DishNetwork : null;
 
         private readonly Dictionary<CommNode, double> _pathLength = new Dictionary<CommNode, double>();
@@ -24,6 +43,47 @@ namespace DishNet.Network
         private readonly Dictionary<Guid, CommNode> _vesselNodes = new Dictionary<Guid, CommNode>();
         private readonly Dictionary<string, CommNode> _stationNodes = new Dictionary<string, CommNode>();
         private CommNode _activeNode;
+        /// <summary>Each network's members this rebuild.</summary>
+        private readonly Dictionary<Guid, List<DishNode>> _members = new Dictionary<Guid, List<DishNode>>();
+        /// <summary>The member each network-targeting dish aims at, by dish key, kept across rebuilds (§4: it keeps a member while it can link, unless another is much nearer).</summary>
+        private readonly Dictionary<long, Guid> _aims = new Dictionary<long, Guid>();
+        /// <summary>Why a network dish can't link to a member (<see cref="CandidatesOf"/>).</summary>
+        public struct Candidate
+        {
+            public DishNode Member;
+            /// <summary>In range, but a body is in the way; otherwise out of range.</summary>
+            public bool Blocked;
+        }
+        /// <summary>For each network dish that found no member this rebuild, every member it tried and why it failed, by dish key.</summary>
+        private readonly Dictionary<long, List<Candidate>> _candidates = new Dictionary<long, List<Candidate>>();
+        private readonly List<Candidate> _tried = new List<Candidate>();
+
+        /// <summary>A network dish leaves the member it's on for one it can link to at under this fraction of the distance (§4, "One member at a time").</summary>
+        private const double SwitchCloser = 0.75;
+        // Reused each rebuild, so a rebuild makes no garbage of its own.
+        private readonly HashSet<long> _usedKeys = new HashSet<long>();
+        private readonly List<long> _staleKeys = new List<long>();
+        // This rebuild's nodes by index (PrepareNodes): position, distance offset, omni (with the
+        // bonus), longest dish, whether a ground station, and where its dishes start in the dish
+        // arrays (node i's are _firstDish[i] up to _firstDish[i + 1]).
+        private int _count;
+        private CommNode[] _node = new CommNode[0];
+        private double[] _x = new double[0], _y = new double[0], _z = new double[0], _offset = new double[0], _omni = new double[0], _longestDish = new double[0];
+        private bool[] _groundStation = new bool[0];
+        private int[] _firstDish = new int[1];
+        // Every dish this rebuild: range, cone, unit vector to the cone's center, direct target, and key.
+        private long[] _dishKey = new long[0];
+        private double[] _dishRange = new double[0], _dishCos = new double[0], _ux = new double[0], _uy = new double[0], _uz = new double[0];
+        private bool[] _hasCone = new bool[0];
+        private CommNode[] _direct = new CommNode[0];
+        // Which pairs had a link when this rebuild began (_linked[i * _count + j]), so a pair that
+        // doesn't link looks its old link up only if it had one.
+        private bool[] _linked = new bool[0];
+        private readonly Dictionary<CommNode, int> _index = new Dictionary<CommNode, int>();
+        /// <summary>The bodies that can block a link, with their positions and outer radii this rebuild (<see cref="InSight"/>).</summary>
+        private Occluder[] _occluders = new Occluder[0];
+        private double[] _occluderX = new double[0], _occluderY = new double[0], _occluderZ = new double[0], _occluderR2 = new double[0];
+        private int _occluderCount;
 
         /// <summary>
         /// Reads the range settings and indexes the nodes by vessel and station, so dish targets
@@ -31,6 +91,7 @@ namespace DishNet.Network
         /// </summary>
         public override void Rebuild()
         {
+            long start = RebuildStats.Now;
             DishNetRangeParams settings = DishNetRangeParams.Current;
             _root = settings != null && settings.rangeModel == RangeModel.Root;
             _multiplier = settings != null ? settings.rangeMultiplier : 1.0;
@@ -41,9 +102,7 @@ namespace DishNet.Network
             _vesselNodes.Clear();
             _stationNodes.Clear();
             _activeNode = null;
-            global::Vessel active = FlightGlobals.ActiveVessel;
-            if (active == null && HighLogic.LoadedScene == GameScenes.TRACKSTATION)
-                active = PlanetariumCamera.fetch?.target?.vessel;
+            global::Vessel active = FocusedVessel();
             for (int i = 0; i < nodes.Count; i++)
             {
                 CommNode node = nodes[i];
@@ -59,20 +118,468 @@ namespace DishNet.Network
                 }
             }
             base.Rebuild();
+            RebuildStats.Rebuilt(start, nodes.Count, _vesselNodes.Count);
+        }
+
+        protected override void PreUpdateNodes()
+        {
+            long start = RebuildStats.Now;
+            base.PreUpdateNodes();
+            RebuildStats.Antennas(start);
         }
 
         /// <summary>
-        /// The longest range two nodes reach each other at (§3, steps 2 and 3): over every pair of
-        /// antennas, one at each end, that each end can use toward the other. A ground station is a
-        /// single omni.
+        /// The link rule for every pair of nodes, as stock's loop does it, but over this rebuild's
+        /// flat copies of the nodes (<see cref="PrepareNodes"/>) rather than through
+        /// <see cref="SetNodeConnection"/>: each pair is a few array reads until it's close enough
+        /// to link.
         /// </summary>
-        public double PairRange(CommNode a, CommNode b)
+        protected override void UpdateNetwork()
         {
-            DishNode da = a as DishNode, db = b as DishNode;
-            double omniA = da != null ? da.OmniRange + LinkRule.OmniBonus(da.OmniRange, da.OmniTotal, _omniBonus) : Stations.RangeOf(a);
-            double omniB = db != null ? db.OmniRange + LinkRule.OmniBonus(db.OmniRange, db.OmniTotal, _omniBonus) : Stations.RangeOf(b);
-            double dishA = BestDishThatSees(da, a, b);
-            double dishB = BestDishThatSees(db, b, a);
+            Version++;
+            _antennas.Clear();
+            // Stock has moved every node and DishNet has read every loaded vessel's antennas by now,
+            // so network dishes are aimed with the same positions the links are checked at.
+            long aims = RebuildStats.Now;
+            PrepareOccluders();
+            int networkDishes = AimNetworkDishes();
+            RebuildStats.Aims(aims, networkDishes);
+
+            long start = RebuildStats.Now;
+            PrepareNodes();
+            int count = _count;
+            for (int i = 0; i < count - 1; i++)
+                for (int j = i + 1; j < count; j++)
+                    LinkPair(i, j);
+            RebuildStats.Links(start);
+        }
+
+        /// <summary>
+        /// Once per rebuild, after stock has moved every node and DishNet has read every loaded
+        /// vessel's antennas and aimed its network dishes: each node's position, omni and longest
+        /// dish, and each dish's range, cone and direct target, in flat arrays by node index, so
+        /// <see cref="LinkPair"/> doesn't work them out for every pair.
+        /// </summary>
+        private void PrepareNodes()
+        {
+            int count = nodes.Count;
+            int dishes = 0;
+            for (int i = 0; i < count; i++)
+                if (nodes[i] is DishNode dish) dishes += dish.Dishes.Count;
+            if (_node.Length < count)
+            {
+                int size = Math.Max(count, _node.Length * 2);
+                _node = new CommNode[size];
+                _x = new double[size]; _y = new double[size]; _z = new double[size];
+                _offset = new double[size]; _omni = new double[size]; _longestDish = new double[size];
+                _groundStation = new bool[size];
+                _firstDish = new int[size + 1];
+            }
+            if (_dishRange.Length < dishes)
+            {
+                int size = Math.Max(dishes, _dishRange.Length * 2);
+                _dishRange = new double[size]; _dishCos = new double[size];
+                _ux = new double[size]; _uy = new double[size]; _uz = new double[size];
+                _hasCone = new bool[size];
+                _direct = new CommNode[size];
+                _dishKey = new long[size];
+            }
+            _count = count;
+            int k = 0;
+            for (int i = 0; i < count; i++)
+            {
+                CommNode node = nodes[i];
+                Vector3d position = node.precisePosition;
+                _node[i] = node;
+                _x[i] = position.x; _y[i] = position.y; _z[i] = position.z;
+                _offset[i] = node.distanceOffset;
+                _firstDish[i] = k;
+                double longest = 0.0;
+                if (node is DishNode dish)
+                {
+                    _groundStation[i] = false;
+                    _omni[i] = Omni(dish);
+                    for (int d = 0; d < dish.Dishes.Count; d++, k++)
+                    {
+                        Dish one = dish.Dishes[d];
+                        Prepare(ref one, dish);
+                        dish.Dishes[d] = one;
+                        _dishRange[k] = one.Range;
+                        _dishCos[k] = one.CosHalfAngle;
+                        _direct[k] = one.Direct;
+                        _dishKey[k] = one.Key;
+                        _hasCone[k] = one.HasCone;
+                        _ux[k] = one.Ux; _uy[k] = one.Uy; _uz[k] = one.Uz;
+                        if (one.Range > longest) longest = one.Range;
+                    }
+                }
+                else
+                {
+                    _groundStation[i] = node.isHome;
+                    _omni[i] = Stations.RangeOf(node);
+                }
+                _longestDish[i] = longest;
+            }
+            _firstDish[count] = k;
+            MarkLinked(count);
+        }
+
+        /// <summary>Marks the pairs stock's link list links now, by node index.</summary>
+        private void MarkLinked(int count)
+        {
+            int cells = count * count;
+            if (_linked.Length < cells) _linked = new bool[Math.Max(cells, _linked.Length * 2)];
+            else Array.Clear(_linked, 0, cells);
+            _index.Clear();
+            for (int i = 0; i < count; i++) _index[_node[i]] = i;
+            for (int l = 0; l < links.Count; l++)
+            {
+                CommLink link = links[l];
+                if (link == null || link.a == null || link.b == null) continue;
+                if (!_index.TryGetValue(link.a, out int i) || !_index.TryGetValue(link.b, out int j)) continue;
+                _linked[i * count + j] = _linked[j * count + i] = true;
+            }
+        }
+
+        /// <summary>
+        /// The link rule (§3) for nodes <paramref name="i"/> and <paramref name="j"/>. Range first
+        /// (the best pair of antennas the two ends can use), then line of sight (stock's occlusion),
+        /// then plasma (stock's multiplier). Every link relays.
+        /// </summary>
+        private bool LinkPair(int i, int j)
+        {
+            CommNode a = _node[i], b = _node[j];
+            // Two ground stations never link, as in stock.
+            if (_groundStation[i] && _groundStation[j]) return Unlink(i, j);
+
+            // No link reaches past what each end's longest dish would give if it saw the other: rule
+            // the pair out on that before working out which dishes see each other. Most pairs in a
+            // big network stop here.
+            double dx = _x[j] - _x[i], dy = _y[j] - _y[i], dz = _z[j] - _z[i];
+            double squared = dx * dx + dy * dy + dz * dz;
+            double offsets = _offset[i] + _offset[j];
+            double bound = BestRange(_omni[i], _longestDish[i], _omni[j], _longestDish[j]);
+            if (!(bound > 0.0) || (offsets == 0.0 ? squared >= bound * bound : Math.Sqrt(squared) + offsets >= bound))
+            {
+                RebuildStats.RuledOut();
+                return Unlink(i, j);
+            }
+
+            double dishA = BestDish(i, b, dx, dy, dz, out int kA);
+            double dishB = BestDish(j, a, -dx, -dy, -dz, out int kB);
+            double range = dishA == _longestDish[i] && dishB == _longestDish[j] ? bound : BestRange(_omni[i], dishA, _omni[j], dishB);
+            double distance = Math.Max(0.0, Math.Sqrt(squared) + offsets);
+            if (!(range > 0.0) || distance >= range) return Unlink(i, j);
+
+            if (distance > 0.0 && !InSight(new Vector3d(_x[i], _y[i], _z[i]), a.occluder, new Vector3d(_x[j], _y[j], _z[j]), b.occluder, distance))
+                return Unlink(i, j);
+
+            double plasma = a.GetSignalStrengthMultiplier(b) * b.GetSignalStrengthMultiplier(a);
+            double strength = LinkRule.Strength(distance, range) * plasma;
+            if (!(strength > 0.0)) return Unlink(i, j);
+
+            CommLink link = Connect(a, b, Math.Max(distance, 1e-7));
+            link.strengthRR = link.strengthAR = link.strengthBR = strength;
+            link.aCanRelay = link.bCanRelay = link.bothRelay = true;
+            RecordAntennas(link, a, i, kA, dishA, j, kB, dishB);
+            return true;
+        }
+
+        /// <summary>
+        /// Which antenna each end of a link uses (§3, "Which antennas carry a link"): at each end a
+        /// dish's key, or 0 for its omni (a ground station's antenna counts as its omni).
+        /// </summary>
+        public struct LinkAntennas
+        {
+            /// <summary>The end <see cref="DishA"/> belongs to.</summary>
+            public CommNode A;
+            public long DishA, DishB;
+
+            /// <summary>The dish <paramref name="end"/> uses, or 0 for its omni.</summary>
+            public long DishAt(CommNode end) => end == A ? DishA : DishB;
+        }
+
+        /// <summary>This rebuild's links and the antennas each uses (<see cref="RecordAntennas"/>).</summary>
+        private readonly Dictionary<CommLink, LinkAntennas> _antennas = new Dictionary<CommLink, LinkAntennas>();
+
+        /// <summary>The antennas <paramref name="link"/> uses, from the last rebuild; false for a link it didn't make.</summary>
+        public bool TryGetAntennas(CommLink link, out LinkAntennas antennas) => _antennas.TryGetValue(link, out antennas);
+
+        /// <summary>Whether <paramref name="end"/>'s dish <paramref name="dishKey"/> carries <paramref name="link"/>.</summary>
+        public bool Carries(CommLink link, CommNode end, long dishKey) =>
+            dishKey != 0 && _antennas.TryGetValue(link, out LinkAntennas antennas) && antennas.DishAt(end) == dishKey;
+
+        /// <summary>
+        /// Records which of the four pairings (§3, step 3) gives the link its range: each end's omni,
+        /// or its longest dish that sees the other (<paramref name="kA"/>, <paramref name="kB"/>, its
+        /// index in the dish arrays, -1 with none). On a tie the omni wins, so a dish counts as
+        /// carrying a link only when the link needs it.
+        /// </summary>
+        private void RecordAntennas(CommLink link, CommNode a, int i, int kA, double dishA, int j, int kB, double dishB)
+        {
+            double omniA = _omni[i], omniB = _omni[j];
+            bool useDishA = false, useDishB = false;
+            double best = LinkRule.Range(omniA, _omniClamp, omniB, _omniClamp, _root);
+            double range = LinkRule.Range(omniA, _omniClamp, dishB, _dishClamp, _root);
+            if (range > best) { best = range; useDishB = true; }
+            range = LinkRule.Range(dishA, _dishClamp, omniB, _omniClamp, _root);
+            if (range > best) { best = range; useDishA = true; useDishB = false; }
+            range = LinkRule.Range(dishA, _dishClamp, dishB, _dishClamp, _root);
+            if (range > best) { useDishA = true; useDishB = true; }
+            _antennas[link] = new LinkAntennas
+            {
+                A = a,
+                DishA = useDishA && kA >= 0 ? _dishKey[kA] : 0,
+                DishB = useDishB && kB >= 0 ? _dishKey[kB] : 0,
+            };
+        }
+
+        /// <summary>
+        /// The longest dish on node <paramref name="i"/> that sees <paramref name="other"/>, which
+        /// lies (<paramref name="tx"/>, <paramref name="ty"/>, <paramref name="tz"/>) away (§3, step
+        /// 2); 0 with none, and <paramref name="dish"/> its index in the dish arrays (-1 with none).
+        /// The same rule as <see cref="Sees"/>, over the prepared arrays.
+        /// </summary>
+        private double BestDish(int i, CommNode other, double tx, double ty, double tz, out int dish)
+        {
+            double best = 0.0;
+            dish = -1;
+            for (int k = _firstDish[i], end = _firstDish[i + 1]; k < end; k++)
+            {
+                double range = _dishRange[k];
+                if (range > best && (_direct[k] == other || (_hasCone[k] && LinkRule.InUnitCone(_ux[k], _uy[k], _uz[k], tx, ty, tz, _dishCos[k]))))
+                {
+                    best = range;
+                    dish = k;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>No link between nodes <paramref name="i"/> and <paramref name="j"/>: removes the one they had when the rebuild began, if any. Returns false.</summary>
+        private bool Unlink(int i, int j)
+        {
+            if (_linked[i * _count + j]) Disconnect(_node[i], _node[j]);
+            return false;
+        }
+
+        /// <summary>
+        /// A dish's direct target and cone direction, from <paramref name="self"/>'s position now
+        /// (see <see cref="Dish.Prepared"/>). A network dish targets the member it's aimed at.
+        /// </summary>
+        private void Prepare(ref Dish dish, CommNode self)
+        {
+            dish.Prepared = true;
+            dish.Direct = null;
+            dish.HasCone = false;
+            DishTarget target = dish.Target;
+            Vector3d center;
+            switch (target.Kind)
+            {
+                case TargetKind.Network:
+                    if (dish.Aim == null) return;
+                    dish.Direct = dish.Aim;
+                    center = dish.Aim.precisePosition;
+                    break;
+                case TargetKind.Vessel:
+                    if (!_vesselNodes.TryGetValue(target.Id, out dish.Direct)) return;
+                    center = dish.Direct.precisePosition;
+                    break;
+                case TargetKind.Station:
+                    if (target.Station == null || !_stationNodes.TryGetValue(target.Station, out dish.Direct)) return;
+                    center = dish.Direct.precisePosition;
+                    break;
+                case TargetKind.ActiveVessel:
+                    if (_activeNode == null) return;
+                    dish.Direct = _activeNode;
+                    center = _activeNode.precisePosition;
+                    break;
+                case TargetKind.Body:
+                    if (target.Body == null) return;
+                    center = target.Body.position;
+                    break;
+                default:
+                    return;
+            }
+            Vector3d toCenter = center - self.precisePosition;
+            double length = toCenter.magnitude;
+            if (!(length > 0.0)) return;
+            dish.Ux = toCenter.x / length;
+            dish.Uy = toCenter.y / length;
+            dish.Uz = toCenter.z / length;
+            dish.HasCone = true;
+        }
+
+        /// <summary>A node's omni: a vessel's with the bonus as of the last rebuild, or a station's.</summary>
+        private double Omni(CommNode node) =>
+            node is DishNode dish ? dish.OmniRange + LinkRule.OmniBonus(dish.OmniRange, dish.OmniTotal, _omniBonus) : Stations.RangeOf(node);
+
+        protected override void PostUpdateNodes()
+        {
+            long start = RebuildStats.Now;
+            base.PostUpdateNodes();
+            RebuildStats.Control(start);
+        }
+
+        /// <summary>
+        /// Points every network-targeting dish at one member (§4, "Networks"): the member it aimed at
+        /// last while it can still link to it, unless it can link to another at under
+        /// <see cref="SwitchCloser"/> of that distance; otherwise the nearest member it can link to,
+        /// otherwise none. It runs at the start of <see cref="UpdateNetwork"/>, after stock has moved
+        /// every node and every loaded vessel has read its antennas, so an aim is judged at the same
+        /// positions as the links. A member's own network dish that hasn't been aimed yet this
+        /// rebuild uses its last aim, so a pair of network dishes settles within a rebuild or two.
+        /// <para>The aim is kept by dish in <c>_aims</c>, not only on the <see cref="Dish"/>: stock
+        /// rebuilds every loaded vessel's antennas in each rebuild, and
+        /// <see cref="Vessel.DishNetVessel"/> makes its dishes again then, taking their aims from
+        /// <see cref="AimNode"/>. An unloaded vessel's dishes aren't rebuilt.</para>
+        /// </summary>
+        /// <returns>How many network dishes there are.</returns>
+        private int AimNetworkDishes()
+        {
+            HashSet<long> used = _usedKeys;
+            used.Clear();
+            // This rebuild's members, and every dish worked out again from the positions now.
+            foreach (List<DishNode> list in _members.Values) list.Clear();
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                if (!(nodes[i] is DishNode member)) continue;
+                for (int d = 0; d < member.Dishes.Count; d++)
+                {
+                    Dish one = member.Dishes[d];
+                    one.Prepared = false;
+                    member.Dishes[d] = one;
+                }
+                if (member.Vessel == null || member.NetworkId == Guid.Empty) continue;
+                if (!_members.TryGetValue(member.NetworkId, out List<DishNode> list)) _members[member.NetworkId] = list = new List<DishNode>();
+                list.Add(member);
+            }
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                if (!(nodes[i] is DishNode node)) continue;
+                for (int d = 0; d < node.Dishes.Count; d++)
+                {
+                    Dish dish = node.Dishes[d];
+                    if (dish.Target.Kind != TargetKind.Network) continue;
+                    used.Add(dish.Key);
+                    dish.Aim = null;
+                    dish.Prepared = false;
+                    _tried.Clear();
+                    if (_members.TryGetValue(dish.Target.Id, out List<DishNode> members))
+                    {
+                        // The member from last time, while it can still link, unless another is
+                        // well under its distance.
+                        DishNode kept = null;
+                        double nearest = double.MaxValue;
+                        if (_aims.TryGetValue(dish.Key, out Guid last) && _vesselNodes.TryGetValue(last, out CommNode lastNode)
+                            && lastNode is DishNode lastMember && lastMember.NetworkId == dish.Target.Id && lastMember != node && CheckAim(node, d, lastMember) == AimCheck.Links)
+                        {
+                            kept = lastMember;
+                            dish.Aim = lastMember;
+                            nearest = Distance(node, lastMember) * SwitchCloser;
+                        }
+                        foreach (DishNode member in members)
+                        {
+                            if (member == node || member == kept) continue;
+                            double distance = Distance(node, member);
+                            if (!(distance < nearest)) continue;
+                            AimCheck check = CheckAim(node, d, member);
+                            if (check == AimCheck.Links)
+                            {
+                                nearest = distance;
+                                dish.Aim = member;
+                            }
+                            else if (dish.Aim == null) _tried.Add(new Candidate { Member = member, Blocked = check == AimCheck.Blocked });
+                        }
+                    }
+                    node.Dishes[d] = dish;
+                    DishNode aimed = dish.Aim as DishNode;
+                    Guid now = aimed?.Vessel != null ? aimed.Vessel.id : Guid.Empty;
+                    Guid before = _aims.TryGetValue(dish.Key, out Guid had) ? had : Guid.Empty;
+                    if (now != before) LogAim(node, dish, before, aimed);
+                    if (now != Guid.Empty) _aims[dish.Key] = now;
+                    else _aims.Remove(dish.Key);
+                    // With no member, every member was tried (nothing set a nearer bound).
+                    if (dish.Aim == null && _tried.Count > 0)
+                    {
+                        if (!_candidates.TryGetValue(dish.Key, out List<Candidate> list)) _candidates[dish.Key] = list = new List<Candidate>();
+                        list.Clear();
+                        list.AddRange(_tried);
+                    }
+                    else _candidates.Remove(dish.Key);
+                }
+            }
+            if (_candidates.Count > 0)
+            {
+                _staleKeys.Clear();
+                foreach (long key in _candidates.Keys) if (!used.Contains(key)) _staleKeys.Add(key);
+                foreach (long key in _staleKeys) _candidates.Remove(key);
+            }
+            if (_aims.Count > used.Count)
+            {
+                _staleKeys.Clear();
+                foreach (long key in _aims.Keys) if (!used.Contains(key)) _staleKeys.Add(key);
+                foreach (long key in _staleKeys) _aims.Remove(key);
+            }
+            return used.Count;
+        }
+
+        /// <summary>Logs a network dish moving to another member, or to none.</summary>
+        private void LogAim(DishNode node, Dish dish, Guid before, DishNode aimed)
+        {
+            string from = before != Guid.Empty && _vesselNodes.TryGetValue(before, out CommNode was) && was is DishNode wasMember && wasMember.Vessel != null
+                ? wasMember.Vessel.vesselName : "none";
+            string to = aimed?.Vessel != null ? $"{aimed.Vessel.vesselName} at {Distance(node, aimed):E3} m" : "none";
+            Log.Detail($"network dish on {node.Vessel?.vesselName} ({DishNetworks.NameOf(dish.Target.Id) ?? dish.Target.Id.ToString()}): {from} -> {to}");
+        }
+
+        /// <summary>Whether <paramref name="node"/>'s dish <paramref name="index"/>, aimed at <paramref name="member"/>, would link to it (in range under §3 and in line of sight), and if not, which of the two it fails.</summary>
+        private enum AimCheck { Links, Blocked, OutOfRange }
+
+        private AimCheck CheckAim(DishNode node, int index, DishNode member)
+        {
+            Dish saved = node.Dishes[index];
+            Dish aimed = saved;
+            aimed.Aim = member;
+            Prepare(ref aimed, node);
+            node.Dishes[index] = aimed;
+            double range = PairRange(node, member);
+            node.Dishes[index] = saved;
+            double distance = Distance(node, member);
+            if (range <= 0.0 || distance >= range) return AimCheck.OutOfRange;
+            return distance <= 0.0 || InSight(node.precisePosition, node.occluder, member.precisePosition, member.occluder, distance)
+                ? AimCheck.Links : AimCheck.Blocked;
+        }
+
+        /// <summary>
+        /// For a network dish (by <see cref="Dish.Key"/>) that found no member this rebuild, each
+        /// member and why it can't link; null when it has a member or its network has no other.
+        /// </summary>
+        public List<Candidate> CandidatesOf(long key) => _candidates.TryGetValue(key, out List<Candidate> list) ? list : null;
+
+        /// <summary>The node dish <paramref name="key"/> aims at, from this rebuild's aims; null with none.</summary>
+        public CommNode AimNode(long key) =>
+            _aims.TryGetValue(key, out Guid id) && _vesselNodes.TryGetValue(id, out CommNode node) ? node : null;
+
+        /// <summary>The vessel a network-targeting dish aims at now (by its <see cref="Dish.Key"/>), or null.</summary>
+        public global::Vessel AimOf(long key) =>
+            _aims.TryGetValue(key, out Guid id) && _vesselNodes.TryGetValue(id, out CommNode n) && n is DishNode d ? d.Vessel : null;
+
+        /// <summary>
+        /// The longest range two nodes reach each other at (§3, steps 2 and 3), for
+        /// <see cref="CheckAim"/>: <see cref="BestRange"/> over each end's best dish that sees the
+        /// other. A ground station is a single omni. <see cref="LinkPair"/> works the same out
+        /// from the prepared arrays.
+        /// </summary>
+        private double PairRange(CommNode a, CommNode b) =>
+            BestRange(Omni(a), BestDishThatSees(a as DishNode, a, b), Omni(b), BestDishThatSees(b as DishNode, b, a));
+
+        /// <summary>
+        /// The best of the four antenna pairings, one antenna at each end (an omni or the given
+        /// dish, 0 for none), under the range model, with the multiplier.
+        /// </summary>
+        private double BestRange(double omniA, double dishA, double omniB, double dishB)
+        {
             double best = Math.Max(
                 Math.Max(LinkRule.Range(omniA, _omniClamp, omniB, _omniClamp, _root), LinkRule.Range(omniA, _omniClamp, dishB, _dishClamp, _root)),
                 Math.Max(LinkRule.Range(dishA, _dishClamp, omniB, _omniClamp, _root), LinkRule.Range(dishA, _dishClamp, dishB, _dishClamp, _root)));
@@ -98,85 +605,90 @@ namespace DishNet.Network
         /// </summary>
         private bool Sees(Dish dish, CommNode self, CommNode other)
         {
-            DishTarget target = dish.Target;
-            Vector3d center;
-            switch (target.Kind)
-            {
-                case TargetKind.Vessel:
-                    if (other is DishNode o && o.Vessel != null && o.Vessel.id == target.Id) return true;
-                    if (!_vesselNodes.TryGetValue(target.Id, out CommNode vesselNode)) return false;
-                    center = vesselNode.precisePosition;
-                    break;
-                case TargetKind.Station:
-                    if (target.Station == null || !_stationNodes.TryGetValue(target.Station, out CommNode stationNode)) return false;
-                    if (other == stationNode) return true;
-                    center = stationNode.precisePosition;
-                    break;
-                case TargetKind.ActiveVessel:
-                    if (_activeNode == null) return false;
-                    if (other == _activeNode) return true;
-                    center = _activeNode.precisePosition;
-                    break;
-                case TargetKind.Body:
-                    center = target.Body.position;
-                    break;
-                default:
-                    return false;
-            }
-            Vector3d from = self.precisePosition;
-            Vector3d toCenter = center - from;
-            Vector3d toOther = other.precisePosition - from;
-            return LinkRule.InCone(toCenter.x, toCenter.y, toCenter.z, toOther.x, toOther.y, toOther.z, dish.CosHalfAngle);
+            // A node that joined since the last rebuild, or a network dish being re-aimed, hasn't
+            // been prepared yet.
+            if (!dish.Prepared) Prepare(ref dish, self);
+            if (other == dish.Direct) return true;
+            if (!dish.HasCone) return false;
+            Vector3d toOther = other.precisePosition - self.precisePosition;
+            return LinkRule.InUnitCone(dish.Ux, dish.Uy, dish.Uz, toOther.x, toOther.y, toOther.z, dish.CosHalfAngle);
         }
 
         /// <summary>
-        /// The link rule (§3) for one pair. Range first (the best pair of antennas the two ends can
-        /// use), then line of sight (stock's occlusion), then plasma (stock's multiplier). Every
-        /// link relays.
+        /// Stock's per-pair hook. <see cref="UpdateNetwork"/> doesn't call it; it's here for any
+        /// other caller, and runs <see cref="LinkPair"/> on this rebuild's arrays.
         /// </summary>
         protected override bool SetNodeConnection(CommNode a, CommNode b)
         {
-            // Two ground stations never link, as in stock.
-            if (a.isHome && b.isHome && !(a is DishNode) && !(b is DishNode))
+            if (_index.TryGetValue(a, out int i) && _index.TryGetValue(b, out int j) && i != j && i < _count && j < _count && _node[i] == a && _node[j] == b)
             {
-                Disconnect(a, b);
-                return false;
+                _linked[i * _count + j] = _linked[j * _count + i] = a.ContainsKey(b);
+                return LinkPair(i, j);
             }
+            Disconnect(a, b);
+            return false;
+        }
 
-            double range = PairRange(a, b);
-            if (range <= 0.0)
+        /// <summary>
+        /// The bodies' positions and outer radii, copied once per rebuild after stock has moved them.
+        /// An occluder with no radius is one stock never lets block (<c>OccluderHorizonCulling</c>
+        /// with a zero axis).
+        /// </summary>
+        private void PrepareOccluders()
+        {
+            int count = occluders.Count;
+            if (_occluders.Length < count)
             {
-                Disconnect(a, b);
-                return false;
+                _occluders = new Occluder[count];
+                _occluderX = new double[count];
+                _occluderY = new double[count];
+                _occluderZ = new double[count];
+                _occluderR2 = new double[count];
             }
-
-            Vector3d aPos = a.precisePosition;
-            Vector3d bPos = b.precisePosition;
-            double distance = Distance(a, b);
-            if (distance >= range)
+            _occluderCount = count;
+            for (int i = 0; i < count; i++)
             {
-                Disconnect(a, b);
-                return false;
+                Occluder o = occluders[i];
+                _occluders[i] = o;
+                _occluderX[i] = o.position.x;
+                _occluderY[i] = o.position.y;
+                _occluderZ[i] = o.position.z;
+                _occluderR2[i] = o.radius > 0.0 ? o.radius * o.radius : -1.0;
             }
+        }
 
-            if (distance > 0.0 && !TestOcclusion(aPos, a.occluder, bPos, b.occluder, distance))
+        /// <summary>
+        /// Stock's line-of-sight test (<c>CommNetwork.TestOcclusion</c>) with the same answer, made
+        /// cheaper: a body is tried with stock's exact <c>Raycast</c> only if the line between the
+        /// two ends comes within its outer radius, which is a bound on stock's ellipsoid. The ends'
+        /// own occluders are skipped, as in stock.
+        /// </summary>
+        private bool InSight(Vector3d a, Occluder aOccluder, Vector3d b, Occluder bOccluder, double distance)
+        {
+            long start = RebuildStats.Now;
+            RebuildStats.OcclusionTest();
+            bool clear = true;
+            double dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+            double length2 = dx * dx + dy * dy + dz * dz;
+            for (int i = 0; i < _occluderCount; i++)
             {
-                Disconnect(a, b);
-                return false;
+                Occluder o = _occluders[i];
+                double r2 = _occluderR2[i];
+                if (r2 < 0.0 || o == aOccluder || o == bOccluder) continue;
+                double fx = a.x - _occluderX[i], fy = a.y - _occluderY[i], fz = a.z - _occluderZ[i];
+                double t = length2 > 0.0 ? -(fx * dx + fy * dy + fz * dz) / length2 : 0.0;
+                if (t < 0.0) t = 0.0; else if (t > 1.0) t = 1.0;
+                double cx = fx + t * dx, cy = fy + t * dy, cz = fz + t * dz;
+                if (cx * cx + cy * cy + cz * cz > r2) continue;
+                RebuildStats.Raycast();
+                if (o.Raycast(a, b))
+                {
+                    clear = false;
+                    break;
+                }
             }
-
-            double plasma = a.GetSignalStrengthMultiplier(b) * b.GetSignalStrengthMultiplier(a);
-            double strength = LinkRule.Strength(distance, range) * plasma;
-            if (!(strength > 0.0))
-            {
-                Disconnect(a, b);
-                return false;
-            }
-
-            CommLink link = Connect(a, b, Math.Max(distance, 1e-7));
-            link.strengthRR = link.strengthAR = link.strengthBR = strength;
-            link.aCanRelay = link.bCanRelay = link.bothRelay = true;
-            return true;
+            RebuildStats.Sight(start);
+            return clear;
         }
 
         /// <summary>Distance between two nodes as stock measures it, with their distance offsets.</summary>
@@ -257,7 +769,7 @@ namespace DishNet.Network
                 }
             }
             if (best == null) return null;
-            if (path != null) BuildPath(start, best, path, n => n.bestLinkNode, n => n.bestLink);
+            if (path != null) BuildPath(start, best, path, fromPrevious: false);
             return best;
         }
 
@@ -289,7 +801,7 @@ namespace DishNet.Network
                 if (current == null) return false;
                 if (current != start && (current.isHome || IsControlSource(start, current)))
                 {
-                    if (path != null) BuildPath(start, current, path, n => _previous[n], n => n[_previous[n]]);
+                    if (path != null) BuildPath(start, current, path, fromPrevious: true);
                     return true;
                 }
                 _done.Add(current);
@@ -315,15 +827,20 @@ namespace DishNet.Network
         }
 
         /// <summary>Fills <paramref name="path"/> from start to end, as stock builds its paths.</summary>
-        private static void BuildPath(CommNode start, CommNode end, CommPath path, Func<CommNode, CommNode> previous, Func<CommNode, CommLink> linkTo)
+        /// <summary>
+        /// Fills <paramref name="path"/> from <paramref name="start"/> to <paramref name="end"/>, walking
+        /// back by <c>_previous</c> (<see cref="FindNearestControlSource"/>) or by stock's
+        /// <c>bestLinkNode</c> (<see cref="FindClosestWhere"/>).
+        /// </summary>
+        private void BuildPath(CommNode start, CommNode end, CommPath path, bool fromPrevious)
         {
             path.Clear();
             CommNode node = end;
             int guard = 0;
             while (node != start && guard++ < 10000)
             {
-                CommNode before = previous(node);
-                CommLink networkLink = linkTo(node);
+                CommNode before = fromPrevious ? _previous[node] : node.bestLinkNode;
+                CommLink networkLink = fromPrevious ? node[before] : node.bestLink;
                 var link = new CommLink();
                 link.Set(before, node, Distance(before, node), networkLink.GetSignalStrength(start));
                 path.Insert(0, link);

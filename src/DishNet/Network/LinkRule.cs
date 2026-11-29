@@ -42,6 +42,20 @@ namespace DishNet.Network
         }
 
         /// <summary>
+        /// <see cref="InCone"/> with the center's direction already a unit vector
+        /// (<paramref name="ux"/>, <paramref name="uy"/>, <paramref name="uz"/>): no square root when
+        /// the cone is 180° or narrower.
+        /// </summary>
+        public static bool InUnitCone(double ux, double uy, double uz, double tx, double ty, double tz, double cosHalfAngle)
+        {
+            double squared = tx * tx + ty * ty + tz * tz;
+            if (squared <= 0.0) return false;
+            double dot = ux * tx + uy * ty + uz * tz;
+            if (cosHalfAngle >= 0.0) return dot >= 0.0 && dot * dot >= cosHalfAngle * cosHalfAngle * squared;
+            return dot >= cosHalfAngle * Math.Sqrt(squared);
+        }
+
+        /// <summary>
         /// Link strength at <paramref name="distance"/> for a link of <paramref name="range"/>:
         /// 1 up to the knee, then <c>1 − u^power</c> with <c>u = (x − knee) / (1 − knee)</c>, 0 at
         /// the range and beyond.

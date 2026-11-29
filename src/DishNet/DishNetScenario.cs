@@ -34,11 +34,11 @@ namespace DishNet
             if (!CommNetEnabled) return;
             Config.Load();
             RangeModel = new DishRangeModel();
-            _ui = gameObject.AddComponent<CommNetUI>();
+            _ui = gameObject.AddComponent<MapUI.DishNetUI>();
             _network = gameObject.AddComponent<DishNetNetwork>();
             Integration.LightLagHook.Register();
             GameEvents.OnKSCFacilityUpgraded.Add(OnFacilityUpgraded);
-            Log.Info($"started in {HighLogic.LoadedScene}");
+            Log.Detail($"started in {HighLogic.LoadedScene}");
         }
 
         public void OnDestroy()

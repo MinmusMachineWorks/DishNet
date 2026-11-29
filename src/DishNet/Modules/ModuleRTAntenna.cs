@@ -32,6 +32,13 @@ namespace DishNet.Modules
         [KSPField] public float DishAngle = 0f;
         [KSPField] public float MaxQ = -1f;
         [KSPField] public string resourceName = "ElectricCharge";
+        /// <summary>
+        /// Added by <c>Fallback.cfg</c> to a part with a stock antenna and no DishNet one: the
+        /// numbers come from the part's stock transmitter when it loads (<see cref="ApplyAuto"/>).
+        /// </summary>
+        [KSPField] public bool auto = false;
+        /// <summary>For an auto antenna, what it was made from and what it became, for the load log.</summary>
+        public string AutoSummary = "";
 
         [KSPField(isPersistant = true)] public bool IsRTActive = false;
         [KSPField(isPersistant = true)] public bool IsRTPowered = false;
@@ -44,6 +51,8 @@ namespace DishNet.Modules
         [KSPField(guiName = "#DishNet_OmniRange", guiActive = true)] public string GUI_OmniRange = "";
         [KSPField(guiName = "#DishNet_DishRange", guiActive = true)] public string GUI_DishRange = "";
         [KSPField(guiName = "#DishNet_EnergyReq", guiActive = true)] public string GUI_EnergyReq = "";
+        /// <summary>The target as a line, where the button can't be used: no control, or another vessel's part seen on EVA.</summary>
+        [KSPField(guiName = "#DishNet_Target", guiActive = false, guiActiveUnfocused = true, unfocusedRange = 20f)] public string GUI_Target = "";
 
         /// <summary>Indices of the part's animation modules this antenna drives (RT's <c>DeployFxModules</c>).</summary>
         public int[] DeployFxIndices;
@@ -142,6 +151,7 @@ namespace DishNet.Modules
             base.OnLoad(node);
             if (node.HasValue("DeployFxModules"))
                 DeployFxIndices = KSPUtil.ParseArray<int>(node.GetValue("DeployFxModules"), int.Parse);
+            if (auto && HighLogic.LoadedScene == GameScenes.LOADING) ApplyAuto();
             if (resHandler.inputResources.Count == 0)
             {
                 resHandler.inputResources.Add(new ModuleResource
@@ -179,6 +189,7 @@ namespace DishNet.Modules
             Fields[nameof(GUI_OmniRange)].guiActive = Mode1OmniRange > 0f;
             Fields[nameof(GUI_DishRange)].guiActive = IsDish;
             Events[nameof(EventTarget)].guiActive = Events[nameof(EventTarget)].guiActiveEditor = IsDish;
+            Fields[nameof(GUI_Target)].guiActiveUnfocused = IsDish;
             if (IsDish && string.IsNullOrEmpty(RTAntennaTarget)) RTAntennaTarget = DishTarget.Home.ToString();
             UpdateTargetName();
             Fields[nameof(GUI_EnergyReq)].guiActive = EnergyCost > 0f;
@@ -262,8 +273,24 @@ namespace DishNet.Modules
             UpdateTargetName();
         }
 
-        private void UpdateTargetName() =>
-            Events[nameof(EventTarget)].guiName = Localizer.Format("#DishNet_TargetIs", Target.DisplayName);
+        /// <summary>
+        /// "Target: Kerbin"; for a network, with the member in use: "Target: Mun Relays (Relay 2)". The
+        /// button and the target line both show it.
+        /// </summary>
+        private void UpdateTargetName()
+        {
+            DishTarget target = Target;
+            string name = target.DisplayName;
+            if (target.Kind == TargetKind.Network && HighLogic.LoadedSceneIsFlight)
+            {
+                global::Vessel aim = DishNetwork.Instance?.AimOf(DishNet.Network.Dish.KeyOf(part.flightID, part.Modules.IndexOf(this)));
+                name = Localizer.Format("#DishNet_TargetVia", name, aim != null ? aim.GetDisplayName() : Localizer.Format("#DishNet_Target_NoMember"));
+            }
+            Events[nameof(EventTarget)].guiName = Localizer.Format("#DishNet_TargetIs", name);
+            GUI_Target = name;
+        }
+
+        private float _nextTargetName;
 
         [KSPEvent(guiActive = true, guiName = "#DishNet_Activate")]
         public void EventOpen() { if (!Animating) SetState(true); }
@@ -298,6 +325,14 @@ namespace DishNet.Modules
         public void Update()
         {
             if (StockSwitched && FollowStock()) UpdateGui();
+            // Once a second: a network target's member changes with the network, and stock hides the
+            // button without control (it isn't guiActiveUncommand), so the target line takes its place.
+            if (IsDish && Time.time >= _nextTargetName && HighLogic.LoadedSceneIsFlight)
+            {
+                _nextTargetName = Time.time + 1f;
+                if (Target.Kind == TargetKind.Network) UpdateTargetName();
+                Fields[nameof(GUI_Target)].guiActive = vessel != null && !vessel.IsControllable;
+            }
         }
 
         /// <summary>RemoteTech's constant draw: an active antenna takes EnergyCost EC/s, and is unpowered below 90% of it.</summary>
@@ -381,6 +416,32 @@ namespace DishNet.Modules
             off > 0f
                 ? Localizer.Format(key + "_OffOn", Format.Distance(off), Format.Distance(on))
                 : Localizer.Format(key, Format.Distance(on));
+
+        /// <summary>
+        /// Sets an auto antenna's numbers from the part's stock transmitter, by RemoteTech's tiers
+        /// (docs/DESIGN.md §6, step 3). Runs while the part is first compiled: the transmitter comes
+        /// earlier in the part's modules, so it's already loaded.
+        /// </summary>
+        private void ApplyAuto()
+        {
+            ModuleDataTransmitter stock = part.FindModuleImplementing<ModuleDataTransmitter>();
+            if (stock == null) return;
+            TierAntenna tier = AntennaTiers.For(stock.antennaType, stock.antennaPower);
+            Mode0OmniRange = 0f;
+            Mode1OmniRange = (float)tier.Omni;
+            Mode0DishRange = tier.Dish > 0.0 ? 0f : -1f;
+            Mode1DishRange = tier.Dish > 0.0 ? (float)tier.Dish : -1f;
+            DishAngle = (float)tier.Angle;
+            EnergyCost = (float)tier.EnergyCost;
+
+            if (DeployFxIndices == null)
+            {
+                int deployable = part.Modules.IndexOf(part.FindModuleImplementing<ModuleDeployableAntenna>());
+                if (deployable >= 0) DeployFxIndices = new[] { deployable };
+            }
+
+            AutoSummary = $"{stock.antennaType} {stock.antennaPower:0.###E+0} → {tier.Summary}";
+        }
 
         public string GetContractObjectiveType() => "Antenna";
         public bool CheckContractObjectiveValidity() => true;

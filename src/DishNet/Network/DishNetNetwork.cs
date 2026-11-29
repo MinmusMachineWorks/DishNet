@@ -34,6 +34,29 @@ namespace DishNet.Network
             GameEvents.CommNet.OnNetworkInitialized.Fire();
         }
 
+        private float _lastRebuild = float.MinValue;
+
+        /// <summary>
+        /// Stock's rebuild timer, held to one timer rebuild per <c>minRebuildSeconds</c> of real
+        /// time (DishNet.cfg): in high time warp stock's timer fires about once a frame (docs/DESIGN.md
+        /// §13, "Performance"). A rebuild that's asked for, or that new nodes need, isn't held.
+        /// What started each rebuild is counted for <see cref="RebuildStats"/>.
+        /// </summary>
+        protected override void Update()
+        {
+            bool queued = queueRebuild;
+            bool dirty = commNet != null && commNet.IsDirty;
+            float now = Time.realtimeSinceStartup;
+            if (!queued && !dirty && now - _lastRebuild < Config.MinRebuildSeconds) return;
+            double before = prevUpdate;
+            base.Update();
+            if (prevUpdate != before)
+            {
+                _lastRebuild = now;
+                RebuildStats.Started(queued, dirty);
+            }
+        }
+
         /// <summary>Asks for a rebuild on the next frame (after a station's range changes).</summary>
         public void RequestRebuild() => queueRebuild = true;
 

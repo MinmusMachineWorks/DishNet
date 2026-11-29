@@ -17,6 +17,13 @@
     <PackageReference Include="KSPBuildTools" Version="1.1.1" />
   </ItemGroup>
 
+  <!-- The map options panel uses TextMeshPro, which KSPBuildTools doesn't reference by default. -->
+  <ItemGroup>
+    <Reference Include="$(KSPBT_ManagedPath)/Unity.TextMeshPro.dll">
+      <Private>False</Private>
+    </Reference>
+  </ItemGroup>
+
   <!-- .version file generated on build. VERSION is filled by KSPBuildTools from $(FileVersion)
        after MinVer has run, so it's not set here. The destination is gitignored. -->
   <ItemGroup>

@@ -13,6 +13,7 @@ namespace DishNet.Network
     /// </summary>
     public static class Stations
     {
+        private static string _lastSummary;
         private static readonly Dictionary<string, double> Ranges = new Dictionary<string, double>();
         private static readonly Dictionary<string, string> DisplayNames = new Dictionary<string, string>();
         private static readonly Dictionary<Guid, string> ById = new Dictionary<Guid, string>();
@@ -65,7 +66,11 @@ namespace DishNet.Network
             NameList.AddRange(Ranges.Keys);
             NameList.Sort((a, b) => a == MissionControl ? -1 : b == MissionControl ? 1 : string.CompareOrdinal(DisplayName(a), DisplayName(b)));
             foreach (string name in NameList) ById[DishTarget.StationId(name)] = name;
-            Log.Info($"stations: {Ranges.Count}, Tracking Station level {level}, Mission Control {MissionControl ?? "none"} at {mission:E3} m, others {other:E3} m");
+            // Logged when it changes (a new save, an upgrade); otherwise only with debug on.
+            string summary = $"stations: {Ranges.Count}, Tracking Station level {level}, Mission Control {MissionControl ?? "none"} at {mission:E3} m, others {other:E3} m";
+            if (summary != _lastSummary) Log.Info(summary);
+            else Log.Detail(summary);
+            _lastSummary = summary;
         }
 
         /// <summary>
