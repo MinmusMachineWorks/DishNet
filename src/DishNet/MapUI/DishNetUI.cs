@@ -35,8 +35,18 @@ namespace DishNet.MapUI
 
         /// <summary>Solid lines' material: a plain hard-edged one (<c>Sprites/Default</c>), shared. Stock's telemetry texture fades out across its width and looks soft on thin lines.</summary>
         private Material _solid;
-        /// <summary>Target lines' material: <see cref="_solid"/>'s shader with the chevron texture, shared.</summary>
+        /// <summary>Chevrons' material: <see cref="_solid"/>'s shader with the chevron texture.</summary>
         private Material _chevronMaterial;
+        /// <summary>
+        /// Every chevron line drawn this frame, as one mesh of camera-facing quads, one per chevron
+        /// (<see cref="SetChevrons"/>), rebuilt each frame; colors are per vertex.
+        /// </summary>
+        private GameObject _chevronObject;
+        private Mesh _chevronMesh;
+        private readonly List<Vector3> _chevronVertices = new List<Vector3>();
+        private readonly List<Vector2> _chevronUVs = new List<Vector2>();
+        private readonly List<Color> _chevronColors = new List<Color>();
+        private readonly List<int> _chevronTriangles = new List<int>();
 
         /// <summary>Faint, so cones don't read as vessel orbits.</summary>
         private static readonly Color ConeColor = new Color(0.7f, 0.7f, 0.7f, 0.3f);
@@ -50,7 +60,7 @@ namespace DishNet.MapUI
         /// <summary>The axis cones spread across, so each lies in that body's equatorial plane, which stays put as the camera turns (RT's choice): the map's focus body's.</summary>
         private Vector3d _coneUp = Vector3d.up;
 
-        private RendererPool _links, _cones, _chevrons;
+        private RendererPool _links, _cones;
         /// <summary>The links drawn this frame, so a link on several paths is drawn once.</summary>
         private readonly HashSet<CommLink> _drawn = new HashSet<CommLink>();
         private Camera _camera;
@@ -60,16 +70,27 @@ namespace DishNet.MapUI
             base.Awake();
             Shader shader = Shader.Find("Sprites/Default");
             _solid = shader != null ? new Material(shader) : lineMaterial;
-            _links = new RendererPool(() => CreateRenderer("DishNetLink", LineKind.Solid));
-            _cones = new RendererPool(() => CreateRenderer("DishNetCone", LineKind.Solid));
-            _chevrons = new RendererPool(() => CreateRenderer("DishNetTarget", LineKind.Chevrons));
+            _links = new RendererPool(() => CreateRenderer("DishNetLink"));
+            _cones = new RendererPool(() => CreateRenderer("DishNetCone"));
+
+            _chevronMaterial = new Material(_solid) { mainTexture = Chevron() };
+            _chevronMesh = new Mesh { name = "DishNetChevrons" };
+            _chevronMesh.MarkDynamic();
+            _chevronObject = new GameObject("DishNetChevrons");
+            _chevronObject.layer = Layer(MapView.fetch != null && MapView.Draw3DLines);
+            _chevronObject.AddComponent<MeshFilter>().sharedMesh = _chevronMesh;
+            MeshRenderer renderer = _chevronObject.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = _chevronMaterial;
+            renderer.receiveShadows = false;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
 
         protected override void OnDestroy()
         {
             _links?.DestroyAll();
             _cones?.DestroyAll();
-            _chevrons?.DestroyAll();
+            if (_chevronObject != null) Destroy(_chevronObject);
+            if (_chevronMesh != null) Destroy(_chevronMesh);
             if (_solid != null && _solid != lineMaterial) Destroy(_solid);
             if (_chevronMaterial != null) Destroy(_chevronMaterial);
             base.OnDestroy();
@@ -118,7 +139,7 @@ namespace DishNet.MapUI
                 int layer = Layer(draw3dLines);
                 _links.SetLayer(layer);
                 _cones.SetLayer(layer);
-                _chevrons.SetLayer(layer);
+                if (_chevronObject != null) _chevronObject.layer = layer;
             }
             _camera = PlanetariumCamera.Camera;
             if (_camera == null) return;
@@ -152,6 +173,7 @@ namespace DishNet.MapUI
             foreach (DishNode scoped in _scope)
                 if (scoped.Dishes.Count > 0 && (options.Cones || options.Targets != TargetShow.Off || options.PotentialTargets))
                     DrawDishes(scoped, options.Cones, options.Targets, options.PotentialTargets);
+            FlushChevrons();
         }
 
         /// <summary>The vessels whose lines are drawn this frame (<see cref="EveryVessel"/>).</summary>
@@ -250,7 +272,8 @@ namespace DishNet.MapUI
         /// <summary>
         /// Each of <paramref name="node"/>'s dishes that has a target in the network (§4, "Map
         /// view"). Target lines (chevrons toward the target, as long as the cone): with
-        /// <see cref="TargetShow.Unlinked"/>, to a vessel or station target it isn't linked to; with
+        /// <see cref="TargetShow.Unlinked"/>, to a vessel or station target it isn't linked to, or a
+        /// body target out of its reach (<see cref="TargetLineColor"/>'s grey); with
         /// <see cref="TargetShow.All"/>, to every target, a body's center included. With
         /// <paramref name="cones"/>, the cone of a dish whose target line is drawn, or a drawn link it
         /// carries (<see cref="ConeCarriesDrawnLink"/>), and of every
@@ -284,8 +307,14 @@ namespace DishNet.MapUI
                 Vector3 start = Scaled(from);
 
                 bool linked = direct != null && node.ContainsKey(direct);
-                bool targetLine = targets == TargetShow.All || (targets == TargetShow.Unlinked && direct != null && !linked);
-                if (targetLine) SetChevrons(start, Scaled(from + direction * length), TargetColor);
+                bool targetLine = false;
+                if (targets != TargetShow.Off)
+                {
+                    Color lineColor = TargetLineColor(node, dish, direct, linked, distance);
+                    // Unlinked: a vessel or station it has no link to, or a body out of its reach.
+                    targetLine = targets == TargetShow.All || (direct != null ? !linked : lineColor == OutOfRangeColor);
+                    if (targetLine) SetChevrons(start, Scaled(from + direction * length), lineColor);
+                }
 
                 if (!cones || (direct != null && dish.CosHalfAngle > NarrowCone)) continue;
                 if (direct != null && !targetLine && !ConeCarriesDrawnLink(node, dish)) continue;
@@ -300,6 +329,26 @@ namespace DishNet.MapUI
                 SetLine(_cones.Get(), start, Scaled(edge1), ConeColor, ConePixels);
                 SetLine(_cones.Get(), start, Scaled(edge2), ConeColor, ConePixels);
             }
+        }
+
+        /// <summary>
+        /// A target line's color: blue when the vessel links to its target; for a vessel or station
+        /// it has no link to, the potential-target colors, grey when it's out of range and amber when
+        /// it's in range with a body in the way. A dish aimed at a body links to whatever is in its
+        /// cone, not to the body, so its line is blue while the dish carries a link, grey when even
+        /// the near edge of the body's SOI is past the dish's range (nothing there could link), and
+        /// blue otherwise.
+        /// </summary>
+        private static Color TargetLineColor(DishNode node, Dish dish, CommNode direct, bool linked, double distance)
+        {
+            if (linked) return TargetColor;
+            DishNetwork net = DishNetwork.Instance;
+            if (net == null) return TargetColor;
+            if (direct != null) return net.InRange(node, direct) ? BlockedColor : OutOfRangeColor;
+            if (dish.Target.Kind != TargetKind.Body || dish.Target.Body == null) return TargetColor;
+            foreach (CommLink link in node.Values)
+                if (net.Carries(link, node, dish.Key)) return TargetColor;
+            return distance - dish.Target.Body.sphereOfInfluence > dish.Range ? OutOfRangeColor : TargetColor;
         }
 
         /// <summary>
@@ -335,60 +384,136 @@ namespace DishNet.MapUI
             }
         }
 
-        /// <summary>The most chevrons on one line; past that it stops short.</summary>
-        private const int MaxChevrons = 200;
-        private readonly Vector3[] _chevronPoints = new Vector3[MaxChevrons + 1];
-        private readonly float[] _chevronWidths = new float[MaxChevrons + 1];
-        private readonly float[] _chevronAlong = new float[MaxChevrons + 1];
+        /// <summary>Chevrons' spacing on screen, in pixels: each is a tile twice as long as it's tall.</summary>
+        private const float ChevronSpacing = 2f * ChevronPixels;
+        /// <summary>The most chevrons in one frame, all lines together; past that, lines stop short.</summary>
+        private const int MaxChevrons = 6000;
+        /// <summary>The most steps along one line, counting those off screen before its visible part.</summary>
+        private const int MaxSteps = 20000;
+        /// <summary>
+        /// The least foreshortening the spacing follows: a line pointing almost at the camera
+        /// spaces its chevrons as one at this, √0.15 ≈ 0.39 of <see cref="ChevronSpacing"/>.
+        /// </summary>
+        private const float MinForeshortening = 0.15f;
 
         /// <summary>
         /// A line of chevrons pointing from <paramref name="start"/> toward <paramref name="end"/>:
-        /// a target line (where a dish points) or a potential target's (where it could), from the dish. Each is its own segment of the line, sized where it sits so every
-        /// one is <see cref="ChevronPixels"/> tall and twice that long on screen, even on a line
-        /// running away from the camera (one tiling rate for the whole line stretches them at the
-        /// near end and squashes them at the far one). It ends at the last whole chevron.
+        /// a target line (where a dish points) or a potential target's (where it could), from the
+        /// dish. Each chevron is its own camera-facing quad, <see cref="ChevronPixels"/> tall
+        /// wherever it sits, the next one starting where it ends. They're spaced on screen, partly
+        /// following perspective: the spacing is <see cref="ChevronSpacing"/> times the square root
+        /// of the line's foreshortening there (1 across the screen, toward 0 pointing at the camera;
+        /// at least <see cref="MinForeshortening"/>), so a line running away from the camera
+        /// squeezes its chevrons a little, as perspective does, without packing them into a streak
+        /// (spaced in space, they'd squeeze by the whole foreshortening). The foreshortening at a
+        /// point is its screen length per length along the line over what it would be across the
+        /// screen at that depth: U·w₀·w₁·p / (L·w), with p the size of a pixel at depth 1 and L the
+        /// line's length. A point at screen
+        /// distance u from the start is found exactly from the ends' depths (a line's projection is
+        /// a line, and its screen distance goes as t / depth): t = u·w₀ / (U·w₁ − u·(w₁ − w₀)), with
+        /// U the line's whole length on screen. Only the part on screen (with a margin) gets
+        /// chevrons, still counted from the dish, so they don't slide as the camera moves; the line
+        /// ends at its last whole chevron. A part behind the camera is cut off.
         /// </summary>
         private void SetChevrons(Vector3 start, Vector3 end, Color color)
         {
-            Vector3 axis = end - start;
-            float length = axis.magnitude;
-            if (!(length > 0f)) return;
-            Vector3 direction = axis / length;
-            int n = 0;
-            float along = 0f;
-            _chevronPoints[0] = start;
-            _chevronWidths[0] = Width(start, ChevronPixels);
-            _chevronAlong[0] = 0f;
-            while (n < MaxChevrons)
+            Matrix4x4 view = _camera.worldToCameraMatrix;
+            float nearest = _camera.nearClipPlane * 2f;
+            float w0 = -view.MultiplyPoint(start).z, w1 = -view.MultiplyPoint(end).z;
+            if (w0 < nearest && w1 < nearest) return;
+            if (w0 < nearest)
             {
-                float step = 2f * _chevronWidths[n];
-                if (along + step > length) break;
-                along += step;
-                n++;
-                _chevronPoints[n] = start + direction * along;
-                _chevronWidths[n] = Width(_chevronPoints[n], ChevronPixels);
-                _chevronAlong[n] = along;
+                start = Vector3.Lerp(start, end, (nearest - w0) / (w1 - w0));
+                w0 = nearest;
             }
-            if (n == 0) return;
+            else if (w1 < nearest)
+            {
+                end = Vector3.Lerp(start, end, (nearest - w0) / (w1 - w0));
+                w1 = nearest;
+            }
 
-            LineRenderer line = _chevrons.Get();
-            line.positionCount = n + 1;
-            var keys = new Keyframe[n + 1];
-            for (int i = 0; i <= n; i++)
+            Vector2 s0 = _camera.WorldToScreenPoint(start), s1 = _camera.WorldToScreenPoint(end);
+            float total = (s1 - s0).magnitude;
+            if (total < ChevronSpacing) return;
+            float margin = 2f * ChevronSpacing;
+            if (!ClipToRect(s0, s1, new Rect(-margin, -margin, _camera.pixelWidth + 2f * margin, _camera.pixelHeight + 2f * margin), out float from, out float to))
+                return;
+            float visibleFrom = from * total, visibleTo = to * total;
+
+            Vector3 camera = _camera.transform.position;
+            float perPixel = 2f * Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, _camera.pixelHeight);
+            // The line's foreshortening at t is shortening / depth(t): see Foreshortening.
+            float shortening = total * w0 * w1 * perPixel / Mathf.Max(1e-6f, (end - start).magnitude);
+            float u = 0f;
+            for (int guard = 0; guard < MaxSteps && u < visibleTo && _chevronVertices.Count < 4 * MaxChevrons; guard++)
             {
-                line.SetPosition(i, _chevronPoints[i]);
-                keys[i] = new Keyframe(_chevronAlong[i] / along, _chevronWidths[i]);
+                float ta = AtScreenDistance(u, total, w0, w1);
+                float step = ChevronSpacing * Mathf.Sqrt(Mathf.Clamp(shortening / Mathf.Lerp(w0, w1, ta), MinForeshortening, 1f));
+                if (u + step > total) break;
+                u += step;
+                if (u < visibleFrom) continue;
+                float tb = AtScreenDistance(u, total, w0, w1);
+                Vector3 a = Vector3.LerpUnclamped(start, end, ta), b = Vector3.LerpUnclamped(start, end, tb);
+                Vector3 side = Vector3.Cross(b - a, (a + b) * 0.5f - camera);
+                if (side.sqrMagnitude < 1e-20f) continue;
+                side.Normalize();
+                float ha = 0.5f * ChevronPixels * perPixel * Mathf.Lerp(w0, w1, ta);
+                float hb = 0.5f * ChevronPixels * perPixel * Mathf.Lerp(w0, w1, tb);
+
+                int v = _chevronVertices.Count;
+                _chevronVertices.Add(a - side * ha);
+                _chevronVertices.Add(a + side * ha);
+                _chevronVertices.Add(b + side * hb);
+                _chevronVertices.Add(b - side * hb);
+                _chevronUVs.Add(new Vector2(0f, 0f));
+                _chevronUVs.Add(new Vector2(0f, 1f));
+                _chevronUVs.Add(new Vector2(1f, 1f));
+                _chevronUVs.Add(new Vector2(1f, 0f));
+                for (int c = 0; c < 4; c++) _chevronColors.Add(color);
+                _chevronTriangles.Add(v);
+                _chevronTriangles.Add(v + 1);
+                _chevronTriangles.Add(v + 2);
+                _chevronTriangles.Add(v);
+                _chevronTriangles.Add(v + 2);
+                _chevronTriangles.Add(v + 3);
             }
-            for (int i = 0; i <= n; i++)
-            {
-                int a = Mathf.Max(0, i - 1), b = Mathf.Min(n, i + 1);
-                float slope = (keys[b].value - keys[a].value) / Mathf.Max(1e-6f, keys[b].time - keys[a].time);
-                keys[i].inTangent = keys[i].outTangent = slope;
-            }
-            line.widthMultiplier = 1f;
-            line.widthCurve = new AnimationCurve(keys);
-            line.startColor = line.endColor = color;
-            line.enabled = true;
+        }
+
+        /// <summary>The fraction of the way along a line at screen distance <paramref name="u"/> from its start, from its screen length and its ends' depths (<see cref="SetChevrons"/>).</summary>
+        private static float AtScreenDistance(float u, float total, float w0, float w1) => u * w0 / (total * w1 - u * (w1 - w0));
+
+        /// <summary>The part of the screen segment <paramref name="a"/>–<paramref name="b"/> inside <paramref name="rect"/>, as fractions of the way along it (Liang–Barsky); false if none.</summary>
+        private static bool ClipToRect(Vector2 a, Vector2 b, Rect rect, out float from, out float to)
+        {
+            from = 0f;
+            to = 1f;
+            Vector2 d = b - a;
+            return Clip(-d.x, a.x - rect.xMin, ref from, ref to) && Clip(d.x, rect.xMax - a.x, ref from, ref to)
+                && Clip(-d.y, a.y - rect.yMin, ref from, ref to) && Clip(d.y, rect.yMax - a.y, ref from, ref to)
+                && from < to;
+        }
+
+        /// <summary>One edge of <see cref="ClipToRect"/>: narrows [from, to]; false if the segment is wholly outside it.</summary>
+        private static bool Clip(float p, float q, ref float from, ref float to)
+        {
+            if (p == 0f) return q >= 0f;
+            float r = q / p;
+            if (p < 0f) from = Mathf.Max(from, r);
+            else to = Mathf.Min(to, r);
+            return true;
+        }
+
+        /// <summary>Hands this frame's chevrons to their mesh (empty with none).</summary>
+        private void FlushChevrons()
+        {
+            if (_chevronMesh == null) return;
+            _chevronMesh.Clear();
+            if (_chevronVertices.Count == 0) return;
+            _chevronMesh.SetVertices(_chevronVertices);
+            _chevronMesh.SetUVs(0, _chevronUVs);
+            _chevronMesh.SetColors(_chevronColors);
+            _chevronMesh.SetTriangles(_chevronTriangles, 0);
+            _chevronMesh.RecalculateBounds();
         }
 
         private static Texture2D _chevron;
@@ -432,11 +557,15 @@ namespace DishNet.MapUI
             line.enabled = true;
         }
 
-        /// <summary>The width in scaled space that shows as <paramref name="pixels"/> on screen at <paramref name="scaled"/>.</summary>
+        /// <summary>
+        /// The width in scaled space that shows as <paramref name="pixels"/> on screen at
+        /// <paramref name="scaled"/>: from its depth in front of the camera, not its distance, which
+        /// is longer toward the screen's edges and would widen lines there.
+        /// </summary>
         private float Width(Vector3 scaled, float pixels)
         {
-            float distance = Vector3.Distance(_camera.transform.position, scaled);
-            return distance * 2f * Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, _camera.pixelHeight) * pixels;
+            float depth = Mathf.Max(-_camera.worldToCameraMatrix.MultiplyPoint(scaled).z, _camera.nearClipPlane);
+            return depth * 2f * Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, _camera.pixelHeight) * pixels;
         }
 
         private static Vector3 Scaled(Vector3d world) => ScaledSpace.LocalToScaledSpace(world);
@@ -445,26 +574,18 @@ namespace DishNet.MapUI
         {
             _links?.ReturnAll();
             _cones?.ReturnAll();
-            _chevrons?.ReturnAll();
+            _chevronVertices.Clear();
+            _chevronUVs.Clear();
+            _chevronColors.Clear();
+            _chevronTriangles.Clear();
+            _chevronMesh?.Clear();
         }
 
-        private enum LineKind { Solid, Chevrons }
-
-        private LineRenderer CreateRenderer(string name, LineKind kind)
+        private LineRenderer CreateRenderer(string name)
         {
             LineRenderer line = new GameObject(name).AddComponent<LineRenderer>();
-            if (kind == LineKind.Chevrons)
-            {
-                // One chevron per segment (SetChevrons), so they can share one material.
-                if (_chevronMaterial == null) _chevronMaterial = new Material(_solid) { mainTexture = Chevron() };
-                line.sharedMaterial = _chevronMaterial;
-                line.textureMode = LineTextureMode.RepeatPerSegment;
-            }
-            else
-            {
-                line.sharedMaterial = _solid;
-                line.textureMode = LineTextureMode.Stretch;
-            }
+            line.sharedMaterial = _solid;
+            line.textureMode = LineTextureMode.Stretch;
             line.gameObject.layer = Layer(MapView.fetch != null && MapView.Draw3DLines);
             line.receiveShadows = false;
             line.generateLightingData = false;

@@ -7,9 +7,9 @@ namespace DishNet.Network
 {
     /// <summary>
     /// Ground-station ranges (docs/DESIGN.md §7). Every stock <see cref="CommNetHome"/> in the
-    /// scene is a station; which ones exist is still stock's choice ("Enable Extra
-    /// Groundstations", other launch sites). Their nodes stay stock's; this class only says how
-    /// far each one reaches, by name.
+    /// scene that stock puts in the network is a station, by <c>CommNetHome.CreateNode</c>'s rule
+    /// (<see cref="InNetwork"/>). Their nodes stay stock's; this class only says how far each one
+    /// reaches, by name, and lists them for the target picker.
     /// </summary>
     public static class Stations
     {
@@ -35,11 +35,23 @@ namespace DishNet.Network
         /// <summary>The name of the station that gets the deep-space range: the KSC, or the one nearest the space center.</summary>
         public static string MissionControl { get; private set; }
 
-        /// <summary>The station's range in meters, or 0 for a node that isn't a ground station DishNet knows.</summary>
+        /// <summary>The other stations' range, for a home node DishNet's list doesn't have (<see cref="RangeOf"/>).</summary>
+        private static double _otherRange;
+        private static readonly HashSet<string> Unknown = new HashSet<string>();
+
+        /// <summary>
+        /// The station's range in meters; 0 for a node that isn't a ground station. A home node
+        /// that stock put in the network but the list doesn't have (it should match stock's rule,
+        /// <see cref="InNetwork"/>) gets the other stations' range, with a warning once, rather
+        /// than none, which would cut its links.
+        /// </summary>
         public static double RangeOf(CommNode node)
         {
             if (node == null || node.name == null) return 0.0;
-            return Ranges.TryGetValue(node.name, out double range) ? range : 0.0;
+            if (Ranges.TryGetValue(node.name, out double range)) return range;
+            if (!node.isHome) return 0.0;
+            if (Unknown.Add(node.name)) Log.Warn($"station {node.name} is in the network but not in DishNet's list; giving it {_otherRange:E3} m");
+            return _otherRange;
         }
 
         /// <summary>
@@ -57,9 +69,11 @@ namespace DishNet.Network
             int level = TrackingStationLevel();
             double other = level <= 1 ? Config.StationRangeLevel1 : level == 2 ? Config.StationRangeLevel2 : Config.StationRangeLevel3;
             double mission = level <= 1 ? Config.StationRangeLevel1 : level == 2 ? Config.StationRangeLevel2 : DeepSpaceRange();
+            _otherRange = other;
+            Unknown.Clear();
             foreach (CommNetHome home in homes)
             {
-                if (string.IsNullOrEmpty(home.nodeName)) continue;
+                if (string.IsNullOrEmpty(home.nodeName) || !InNetwork(home)) continue;
                 Ranges[home.nodeName] = home.nodeName == MissionControl ? mission : other;
                 DisplayNames[home.nodeName] = home.displaynodeName;
             }
@@ -101,6 +115,20 @@ namespace DishNet.Network
                 }
             }
             return Math.Max(Config.DeepSpaceMinimum, Config.DeepSpaceApoapsisFactor * largest);
+        }
+
+        /// <summary>
+        /// Whether stock gives <paramref name="home"/> a node (<c>CommNetHome.CreateNode</c>): KSC's
+        /// always; a permanent one (a Making History launch site, such as the Desert Launch Site)
+        /// with "Allow other launch sites", whatever the extra-stations setting; the others (the
+        /// extra stations) with "Enable Extra Groundstations".
+        /// </summary>
+        private static bool InNetwork(CommNetHome home)
+        {
+            Game game = HighLogic.CurrentGame;
+            if (home.isKSC || game?.Parameters == null) return true;
+            if (home.isPermanent) return game.Parameters.Difficulty.AllowOtherLaunchSites;
+            return game.Parameters.CustomParams<CommNetParams>()?.enableGroundStations ?? true;
         }
 
         private static string PickMissionControl(CommNetHome[] homes)

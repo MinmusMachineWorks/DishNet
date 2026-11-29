@@ -176,7 +176,7 @@ namespace DishNet.Network
         }
 
         /// <summary>Vessels a dish can target: not debris, flags, asteroids, kerbals on EVA or deployed science.</summary>
-        private static bool Targetable(VesselType type) =>
+        internal static bool Targetable(VesselType type) =>
             type > VesselType.Unknown && type != VesselType.Debris && type != VesselType.SpaceObject && type != VesselType.Flag
             && type != VesselType.EVA && type != VesselType.DeployedScienceController && type != VesselType.DeployedSciencePart;
 

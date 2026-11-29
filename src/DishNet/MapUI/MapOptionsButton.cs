@@ -195,7 +195,7 @@ namespace DishNet.MapUI
                 if (shown) ShowCones();
             }
             if (!shown) _panel.Close();
-            else _panel.Refresh();
+            _panel.Refresh();
         }
 
         /// <summary>A left or right click, as stock's globe takes both.</summary>

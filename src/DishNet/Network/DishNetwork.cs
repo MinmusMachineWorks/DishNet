@@ -692,6 +692,17 @@ namespace DishNet.Network
         }
 
         /// <summary>Distance between two nodes as stock measures it, with their distance offsets.</summary>
+        /// <summary>
+        /// Whether <paramref name="a"/> and <paramref name="b"/> are in range of each other under §3,
+        /// as of the last rebuild (its positions and aims), line of sight not counted. For the map's
+        /// target lines: a dish's unlinked target is out of range, or in range with a body between.
+        /// </summary>
+        public bool InRange(CommNode a, CommNode b)
+        {
+            double range = PairRange(a, b);
+            return range > 0.0 && Distance(a, b) < range;
+        }
+
         public static double Distance(CommNode a, CommNode b)
         {
             double distance = (b.precisePosition - a.precisePosition).magnitude + a.distanceOffset + b.distanceOffset;

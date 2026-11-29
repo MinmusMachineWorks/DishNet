@@ -214,7 +214,9 @@ namespace DishNet.Modules
         public void SetState(bool on)
         {
             if (StockSwitched) return;
+            bool was = IsRTActive;
             IsRTActive = on && !IsRTBroken;
+            if (IsRTActive != was) DishNetNetwork.Changed();
             if (!HighLogic.LoadedSceneIsFlight) IsRTPowered = IsRTActive;
             UpdateControls();
             UpdateGui();
@@ -254,23 +256,21 @@ namespace DishNet.Modules
         }
 
         /// <summary>
-        /// Moves the dish to the next target (§4, "Picking a target"). A plain event, so LightLag
-        /// delays it and saves it with its queue.
+        /// Opens the target picker on this dish (§4, "Picking a target"). Opening it isn't a
+        /// command, so LightLag's rules in <c>GameData/DishNet/LightLag.cfg</c> exempt this button
+        /// and delay the pick made in the picker instead.
         /// </summary>
         [KSPEvent(guiActive = true, guiActiveEditor = true, guiName = "#DishNet_Target")]
-        public void EventTarget()
-        {
-            List<DishTarget> all = DishTarget.All(vessel != null ? vessel.id : Guid.Empty);
-            Guid current = Target.Id;
-            int index = all.FindIndex(t => t.Id == current);
-            SetTarget(all[(index + 1) % all.Count].ToString());
-        }
+        public void EventTarget() => UI.TargetPicker.Open(this);
 
         /// <summary>Sets the dish's target from its saved form (a Guid string, <see cref="DishTarget"/>).</summary>
         public void SetTarget(string target)
         {
-            RTAntennaTarget = target ?? "";
+            target = target ?? "";
+            if (target == RTAntennaTarget) return;
+            RTAntennaTarget = target;
             UpdateTargetName();
+            DishNetNetwork.Changed();
         }
 
         /// <summary>

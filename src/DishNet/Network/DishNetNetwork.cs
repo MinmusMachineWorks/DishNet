@@ -61,6 +61,13 @@ namespace DishNet.Network
         public void RequestRebuild() => queueRebuild = true;
 
         /// <summary>
+        /// A player's change to the network (a dish's target, a dish opened or closed, a vessel's
+        /// network): rebuilds on the next frame, not at stock's next timer rebuild, up to 5 s of game
+        /// time away with the vessel unpacked. Nothing outside flight and the Tracking Station.
+        /// </summary>
+        public static void Changed() => (Instance as DishNetNetwork)?.RequestRebuild();
+
+        /// <summary>
         /// A vessel created before the stock module was taken out of the module list (one loaded
         /// in the same scene as the patch) still has stock's <see cref="CommNetVessel"/>; give it
         /// DishNet's.

@@ -64,14 +64,20 @@ src/DishNet/                     DishNet.dll
   Modules/ModuleSurfaceUplink.cs the Surface Uplink Array: landed-only omni, command or home station when staffed
   Modules/ModuleDishNetNetwork.cs on command parts: the vessel's network and its "Network:" button
   Modules/ModuleDeployedDish.cs  on Breaking Ground's central station: the dish its cluster's HG-48 gives it
-  MapUI/DishNetUI.cs             CommNetUI subclass: the map's link lines, dish cones and target lines, pooled LineRenderers
+  MapUI/DishNetUI.cs             CommNetUI subclass: the map's link lines and dish cones (pooled LineRenderers), and chevron lines (one mesh)
   MapUI/MapOptions.cs            what the map draws per layer, saved in GameData/DishNet/PluginData/MapOptions.cfg
   MapUI/MapOptionsButton.cs      the cone and options icons in the comms row, beside stock's map-mode globe
   MapUI/MapOptionsPanel.cs       the map options panel (uGUI, LightLag's flight-computer look)
+  UI/Widgets.cs                  uGUI building blocks in LightLag's flight-computer look
+  UI/TargetPicker.cs             the target picker window a dish's "Target:" button opens
+  UI/Icons.cs                    stock's map icons (vessel types, bodies, stations) for the picker's rows
+  UI/ToolbarRegistration.cs      registers DishNet with ToolbarControl at the main menu, for the picker's toolbar button
+  UI/ClickBlock.cs               a MAP_UI lock while the pointer is over a window, so map clicks don't reach the orbit under it
   PartCheck.cs                   first main menu: logs DishNet-antenna parts, auto antennas, missing transmitters
   Integration/LightLagHook.cs    gives LightLag the command path, by reflection
 GameData/DishNet/                packaging root (Plugins/ and DishNet.version are build outputs, gitignored)
   DishNet.cfg                    DISHNET_SETTINGS
+  LightLag.cfg                   LightLag's rules: the Target button isn't delayed, a pick in the picker is
   Fallback.cfg                   :LAST[DishNet]: the generic probe omni and the auto antenna for parts with no RT support
   Transmitters.cfg               :LAST[DishNet_Transmitters]: a transmitter from each antenna's TRANSMITTER block, stock's renamed
   Networks.cfg                   :LAST[DishNet]: ModuleDishNetNetwork on every command part
@@ -79,6 +85,7 @@ GameData/DishNet/                packaging root (Plugins/ and DishNet.version ar
   Patches/<Mod>.cfg              DishNet's own patches for mods without RT support (BreakingGround, ExplorationPack, MKS)
   Parts/                         RemoteTech's parts, and DishNet's SurfaceUplink
   Localization/                  DishNet's strings, and RemoteTech's part strings
+  Textures/                      the picker's toolbar icons (38 px stock, 24 px Blizzy)
 docs/DESIGN.md                   design, decisions, milestones
 ckan/metadata.json               CKAN metadata template for the shared release workflow
 ```
@@ -93,5 +100,6 @@ ckan/metadata.json               CKAN metadata template for the shared release w
 
 - **Build:** `dotnet build DishNet.sln -c Release`. It fills `GameData/DishNet/` only; nothing is copied into KSP.
 - **Machine paths:** `KSPBT_GameRoot` and `KSPBT_ManagedPath` go in the gitignored `Directory.Build.props.user`. Without it, KSPBuildTools uses the default Steam path.
-- **CI:** `.github/workflows/release.yml` builds the solution and hands `GameData/` to `MinmusMachineWorks/KSP-Mods-CKAN`'s `release-mod.yml`. A `v*.*.*` tag publishes a release (`release_status: testing` until 1.0). MinVer derives the version from the tag. CI uses .NET 8, so the solution stays a classic `.sln`.
+- **Dependencies:** the build references ToolbarControl from the KSP install (`GameData/001_ToolbarControl`), so that install needs it (CKAN `ToolbarController`).
+- **CI:** `.github/workflows/release.yml` installs ToolbarController through CKAN, builds the solution and hands `GameData/` to `MinmusMachineWorks/KSP-Mods-CKAN`'s `release-mod.yml`. A `v*.*.*` tag publishes a release (`release_status: testing` until 1.0). MinVer derives the version from the tag. CI uses .NET 8, so the solution stays a classic `.sln`.
 - **Tests:** none yet. An in-game harness like LightLag's is planned (`docs/DESIGN.md` §10).

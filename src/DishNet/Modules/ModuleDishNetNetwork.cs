@@ -33,6 +33,20 @@ namespace DishNet.Modules
             return Read(saved);
         }
 
+        /// <summary>The network a saved vessel is in: what its first part with this module names, as <see cref="Vessel.DishNetVessel"/> reads it.</summary>
+        public static Guid NetworkOf(ProtoVessel vessel)
+        {
+            if (vessel?.protoPartSnapshots == null) return Guid.Empty;
+            foreach (ProtoPartSnapshot part in vessel.protoPartSnapshots)
+                foreach (ProtoPartModuleSnapshot module in part.modules)
+                    if (module.moduleName == nameof(ModuleDishNetNetwork))
+                    {
+                        Guid network = NetworkUnloaded(module);
+                        if (network != Guid.Empty) return network;
+                    }
+            return Guid.Empty;
+        }
+
         private static Guid Read(string saved)
         {
             if (string.IsNullOrEmpty(saved)) return Guid.Empty;
@@ -104,6 +118,7 @@ namespace DishNet.Modules
                         network.NetworkId = value;
                         network.UpdateName();
                     }
+            DishNetNetwork.Changed();
         }
 
         private void UpdateName()
