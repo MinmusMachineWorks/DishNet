@@ -87,6 +87,14 @@ namespace DishNet.UI
         private TextMeshProUGUI _warningText;
         /// <summary>The pick the warning asks about; and the one its "Aim anyway" let through, which <see cref="Pick"/> then doesn't ask about again.</summary>
         private DishTarget? _warned, _confirmed;
+
+        /// <summary>The network panel under the filters, opened by a network row's Edit button: rename, or delete after a second press (<see cref="EditNetwork"/>).</summary>
+        private GameObject _edit;
+        private TextMeshProUGUI _editText, _deleteLabel;
+        private TMP_InputField _editName;
+        private GameObject _renameButton;
+        private Guid _editing;
+        private bool _deleting;
         private bool _typing;
 
         /// <summary>A vessel the dish can target, as its row shows it.</summary>
@@ -168,6 +176,7 @@ namespace DishNet.UI
             // A window opened afresh starts unsearched; switching dishes keeps the search.
             if (!Visible && _search != null) _search.text = "";
             HideWarning();
+            if (!Visible) HideEdit();
             _dish = dish;
             _dishes.Clear();
             _dishes.AddRange(DishesOn(dish));
@@ -202,7 +211,7 @@ namespace DishNet.UI
             }
             _block.Update(_rect);
             // Typing in the search field mustn't stage the vessel or toggle its groups.
-            bool typing = Visible && _search != null && _search.isFocused;
+            bool typing = Visible && ((_search != null && _search.isFocused) || (_editName != null && _editName.isFocused));
             if (typing != _typing)
             {
                 if (typing) InputLockManager.SetControlLock(ControlTypes.KEYBOARDINPUT, KeyLock);
@@ -334,6 +343,28 @@ namespace DishNet.UI
             cancel.onClick.AddListener(HideWarning);
             _warning.SetActive(false);
 
+            _edit = Panel("EditNetwork", glass.transform, Choice);
+            _edit.AddComponent<Outline>().effectColor = Tag;
+            Vertical(_edit, 4f, new RectOffset(8, 8, 6, 6));
+            _editText = Text("Text", _edit.transform, "", 12f, Tag);
+            _editText.enableWordWrapping = true;
+            _editName = InputField(_edit.transform, Localizer.Format("#DishNet_Picker_NetworkName"));
+            _editName.onSubmit.AddListener(_ => RenameNetwork());
+            GameObject editAnswers = Group("Answers", _edit.transform);
+            Horizontal(editAnswers, 6f, new RectOffset(0, 0, 0, 0)).childAlignment = TextAnchor.MiddleRight;
+            Group("Space", editAnswers.transform).AddComponent<LayoutElement>().flexibleWidth = 1f;
+            Button rename = ActionButton(editAnswers.transform, Localizer.Format("#DishNet_Picker_Rename"));
+            Size(rename.gameObject, 80f, 18f);
+            rename.onClick.AddListener(RenameNetwork);
+            _renameButton = rename.gameObject;
+            Button delete = ChoiceButton(editAnswers.transform, Localizer.Format("#DishNet_Picker_Delete"), out _deleteLabel);
+            Size(delete.gameObject, 80f, 18f);
+            delete.onClick.AddListener(DeleteNetwork);
+            Button editCancel = ChoiceButton(editAnswers.transform, Localizer.Format("#DishNet_Picker_Cancel"), out _);
+            Size(editCancel.gameObject, 80f, 18f);
+            editCancel.onClick.AddListener(HideEdit);
+            _edit.SetActive(false);
+
             _list = ScrollList(glass.transform, ListHeight);
             _root.SetActive(false);
             return true;
@@ -458,6 +489,7 @@ namespace DishNet.UI
                     if (!Expanded.Remove(key)) Expanded.Add(key);
                     Rebuild();
                 });
+            EditButton(button, network);
             Aim(button, target);
             _rows.Add((target.Id, background, label, icon, true));
             if (!open) return;
@@ -617,6 +649,79 @@ namespace DishNet.UI
         /// <summary>A network group's key in <see cref="Expanded"/>, beside the bodies' names.</summary>
         private static string GroupKey(Guid network) => "network:" + network;
 
+        /// <summary>A network row's Edit button, at its right before any Aim button: opens the network panel on it.</summary>
+        private void EditButton(Button row, Guid network)
+        {
+            Button edit = ChoiceButton(row.transform, Localizer.Format("#DishNet_Picker_Edit"), out _);
+            Size(edit.gameObject, 40f, 16f);
+            edit.onClick.AddListener(() => EditNetwork(network));
+        }
+
+        /// <summary>
+        /// Opens the network panel on <paramref name="network"/>: its name in a field, Rename
+        /// (or Enter), Delete and Cancel. Both act at once: the list is Mission Control's, so, like
+        /// joining a network, they're not commands to a vessel and aren't delayed.
+        /// </summary>
+        private void EditNetwork(Guid network)
+        {
+            string name = DishNetworks.NameOf(network);
+            if (name == null) return;
+            _editing = network;
+            _deleting = false;
+            _editText.color = Tag;
+            _editText.text = Localizer.Format("#DishNet_Picker_EditNetwork", name);
+            _editName.gameObject.SetActive(true);
+            _editName.text = name;
+            _renameButton.SetActive(true);
+            _deleteLabel.text = Localizer.Format("#DishNet_Picker_Delete");
+            _edit.SetActive(true);
+        }
+
+        private void HideEdit()
+        {
+            _editing = Guid.Empty;
+            _deleting = false;
+            if (_edit != null) _edit.SetActive(false);
+        }
+
+        /// <summary>Renames the network being edited; an empty name or one another network has is refused, in amber.</summary>
+        private void RenameNetwork()
+        {
+            if (_editing == Guid.Empty) return;
+            if (!DishNetworks.Rename(_editing, _editName.text, out string problem))
+            {
+                if (problem == null) return;
+                _editText.color = Amber;
+                _editText.text = Localizer.Format(problem, _editName.text.Trim());
+                return;
+            }
+            HideEdit();
+            if (_dish != null) Rebuild();
+        }
+
+        /// <summary>The first press asks (how many vessels are in it); the second deletes the network.</summary>
+        private void DeleteNetwork()
+        {
+            if (_editing == Guid.Empty) return;
+            if (!_deleting)
+            {
+                int members = 0;
+                foreach (List<VesselEntry> list in _vessels.Values)
+                    foreach (VesselEntry vessel in list)
+                        if (vessel.Network == _editing) members++;
+                _deleting = true;
+                _editText.color = Amber;
+                _editText.text = Localizer.Format("#DishNet_Picker_DeleteNetwork", DishNetworks.NameOf(_editing), members);
+                _editName.gameObject.SetActive(false);
+                _renameButton.SetActive(false);
+                _deleteLabel.text = Localizer.Format("#DishNet_Picker_DeleteConfirm");
+                return;
+            }
+            DishNetworks.Delete(_editing);
+            HideEdit();
+            if (_dish != null) Rebuild();
+        }
+
         /// <summary>The Aim buttons shown, by the target each picks, so <see cref="RefreshMarks"/> can name them.</summary>
         private readonly List<(Guid id, TextMeshProUGUI label)> _aims = new List<(Guid, TextMeshProUGUI)>();
 
@@ -639,6 +744,7 @@ namespace DishNet.UI
             Button button = Row(_list, name ?? target.DisplayName, depth, false, false, sprite, tag, out Image background, out TextMeshProUGUI label, out Image icon);
             if (icon != null && iconColor.HasValue) icon.color = iconColor.Value;
             button.onClick.AddListener(() => Pick(target));
+            if (target.Kind == TargetKind.Network) EditButton(button, target.Id);
             _rows.Add((target.Id, background, label, iconColor.HasValue ? null : icon, target.Kind == TargetKind.Network));
         }
 
@@ -855,6 +961,8 @@ namespace DishNet.UI
                 {
                     if (v == null || v.mainBody == null || !DishTarget.Targetable(v.vesselType)) continue;
                     Guid network = v.connection?.Comm is DishNode node ? node.NetworkId : ModuleDishNetNetwork.NetworkOf(v.protoVessel);
+                    // A network deleted since the last rebuild is already none.
+                    if (!DishNetworks.Has(network)) network = Guid.Empty;
                     Add(v.mainBody, new VesselEntry { Name = v.GetDisplayName(), Id = v.id, Type = v.vesselType, Network = network });
                 }
             }

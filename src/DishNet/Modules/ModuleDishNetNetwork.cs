@@ -121,6 +121,24 @@ namespace DishNet.Modules
             DishNetNetwork.Changed();
         }
 
+        /// <summary>Renames every loaded command part's "Network:" button, after a network is renamed or deleted (flight and the editor).</summary>
+        public static void RefreshNames()
+        {
+            List<Part> parts = HighLogic.LoadedSceneIsEditor ? EditorLogic.fetch?.ship?.parts : null;
+            if (parts != null)
+                foreach (Part p in parts) RefreshNames(p);
+            if (HighLogic.LoadedSceneIsFlight && FlightGlobals.Vessels != null)
+                foreach (global::Vessel v in FlightGlobals.Vessels)
+                    if (v != null && v.loaded)
+                        foreach (Part p in v.parts) RefreshNames(p);
+        }
+
+        private static void RefreshNames(Part p)
+        {
+            foreach (PartModule m in p.Modules)
+                if (m is ModuleDishNetNetwork network) network.UpdateName();
+        }
+
         private void UpdateName()
         {
             Guid id = Network;
