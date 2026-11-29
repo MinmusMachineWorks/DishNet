@@ -388,7 +388,7 @@ namespace DishNet.MapUI
         private const float ChevronSpacing = 2f * ChevronPixels;
         /// <summary>The most chevrons in one frame, all lines together; past that, lines stop short.</summary>
         private const int MaxChevrons = 6000;
-        /// <summary>The most steps along one line, counting those off screen before its visible part.</summary>
+        /// <summary>The most chevrons tried along one line's visible part.</summary>
         private const int MaxSteps = 20000;
         /// <summary>
         /// The least foreshortening the spacing follows: a line pointing almost at the camera
@@ -412,7 +412,9 @@ namespace DishNet.MapUI
         /// distance u from the start is found exactly from the ends' depths (a line's projection is
         /// a line, and its screen distance goes as t / depth): t = u·w₀ / (U·w₁ − u·(w₁ − w₀)), with
         /// U the line's whole length on screen. Only the part on screen (with a margin) gets
-        /// chevrons, still counted from the dish, so they don't slide as the camera moves; the line
+        /// chevrons, counted from where it comes on screen: the dish when it's on screen, else the
+        /// margin's edge. That point barely moves while the camera holds still, even as the dish
+        /// moves off screen, so neither do the chevrons; they slide as the camera moves. The line
         /// ends at its last whole chevron. A part behind the camera is cut off.
         /// </summary>
         private void SetChevrons(Vector3 start, Vector3 end, Color color)
@@ -444,14 +446,14 @@ namespace DishNet.MapUI
             float perPixel = 2f * Mathf.Tan(_camera.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, _camera.pixelHeight);
             // The line's foreshortening at t is shortening / depth(t): see Foreshortening.
             float shortening = total * w0 * w1 * perPixel / Mathf.Max(1e-6f, (end - start).magnitude);
-            float u = 0f;
+            // Counted from where the line comes on screen (the dish, when it's on screen).
+            float u = visibleFrom;
             for (int guard = 0; guard < MaxSteps && u < visibleTo && _chevronVertices.Count < 4 * MaxChevrons; guard++)
             {
                 float ta = AtScreenDistance(u, total, w0, w1);
                 float step = ChevronSpacing * Mathf.Sqrt(Mathf.Clamp(shortening / Mathf.Lerp(w0, w1, ta), MinForeshortening, 1f));
                 if (u + step > total) break;
                 u += step;
-                if (u < visibleFrom) continue;
                 float tb = AtScreenDistance(u, total, w0, w1);
                 Vector3 a = Vector3.LerpUnclamped(start, end, ta), b = Vector3.LerpUnclamped(start, end, tb);
                 Vector3 side = Vector3.Cross(b - a, (a + b) * 0.5f - camera);
