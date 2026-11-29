@@ -697,6 +697,62 @@ namespace DishNet.Network
         /// as of the last rebuild (its positions and aims), line of sight not counted. For the map's
         /// target lines: a dish's unlinked target is out of range, or in range with a body between.
         /// </summary>
+        /// <summary>
+        /// The retarget check (§4, "Retarget warning"): the far ends of the hops of
+        /// <paramref name="path"/> at <paramref name="node"/> that its dish <paramref name="key"/>
+        /// carries (the antenna record) and that wouldn't hold with that dish aimed at
+        /// <paramref name="target"/>, the vessel's other dishes and its omni still counting (the
+        /// rule of <see cref="PairRange"/>, with the dish's cone moved). A network target is
+        /// checked at the member the dish would most likely aim at, the nearest in reach
+        /// (<see cref="LikelyAim"/>). From the last rebuild's positions; whether the network would
+        /// route around the gap isn't checked.
+        /// </summary>
+        public List<CommNode> WouldCut(DishNode node, long key, DishTarget target, CommPath path)
+        {
+            var cut = new List<CommNode>();
+            if (node == null || path == null) return cut;
+            int index = node.Dishes.FindIndex(d => d.Key == key);
+            if (index < 0) return cut;
+            Dish moved = node.Dishes[index];
+            moved.Target = target;
+            moved.Prepared = false;
+            moved.Aim = target.Kind == TargetKind.Network ? LikelyAim(node, moved, target.Id) : null;
+            foreach (CommLink hop in path)
+            {
+                CommNode other = hop.a == node ? hop.b : hop.b == node ? hop.a : null;
+                if (other == null || !node.TryGetValue(other, out CommLink link) || !Carries(link, node, key)) continue;
+                double best = 0.0;
+                for (int i = 0; i < node.Dishes.Count; i++)
+                {
+                    Dish dish = i == index ? moved : node.Dishes[i];
+                    if (dish.Range > best && Sees(dish, node, other)) best = dish.Range;
+                }
+                double range = BestRange(Omni(node), best, Omni(other), BestDishThatSees(other as DishNode, other, node));
+                if (!(Distance(node, other) < range)) cut.Add(other);
+            }
+            return cut;
+        }
+
+        /// <summary>The member of <paramref name="network"/> nearest <paramref name="node"/> that <paramref name="dish"/>, aimed straight at it, would reach; null with none.</summary>
+        private CommNode LikelyAim(DishNode node, Dish dish, Guid network)
+        {
+            if (!_members.TryGetValue(network, out List<DishNode> members)) return null;
+            CommNode best = null;
+            double nearest = double.MaxValue;
+            foreach (DishNode member in members)
+            {
+                if (member == node) continue;
+                double distance = Distance(node, member);
+                double range = BestRange(Omni(node), dish.Range, Omni(member), BestDishThatSees(member, member, node));
+                if (distance < range && distance < nearest)
+                {
+                    nearest = distance;
+                    best = member;
+                }
+            }
+            return best;
+        }
+
         public bool InRange(CommNode a, CommNode b)
         {
             double range = PairRange(a, b);

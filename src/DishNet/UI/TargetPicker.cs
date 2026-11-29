@@ -81,6 +81,12 @@ namespace DishNet.UI
         /// <summary>What's typed in the search field, trimmed; empty lists everything.</summary>
         private string _query = "";
         private const string KeyLock = "DishNetTargetPickerKeys";
+
+        /// <summary>The retarget warning under the filters, hidden until a pick would cut the command path (<see cref="CutWarning"/>).</summary>
+        private GameObject _warning;
+        private TextMeshProUGUI _warningText;
+        /// <summary>The pick the warning asks about; and the one its "Aim anyway" let through, which <see cref="Pick"/> then doesn't ask about again.</summary>
+        private DishTarget? _warned, _confirmed;
         private bool _typing;
 
         /// <summary>A vessel the dish can target, as its row shows it.</summary>
@@ -161,6 +167,7 @@ namespace DishNet.UI
             if (_root == null && !Build()) return;
             // A window opened afresh starts unsearched; switching dishes keeps the search.
             if (!Visible && _search != null) _search.text = "";
+            HideWarning();
             _dish = dish;
             _dishes.Clear();
             _dishes.AddRange(DishesOn(dish));
@@ -220,6 +227,8 @@ namespace DishNet.UI
         /// Sets the dish's target. LightLag's rules name this method, so the
         /// <see cref="ModuleRTAntenna.SetTarget"/> call in it is the player's command, delayed and
         /// saved like a part-menu button.
+        /// <para>A pick that would cut the vessel's command path asks first (<see cref="CutWarning"/>);
+        /// its "Aim anyway" calls this again, so the pick is still the player's command.</para>
         /// </summary>
         private void Pick(DishTarget target)
         {
@@ -229,8 +238,51 @@ namespace DishNet.UI
                 ScreenMessages.PostScreenMessage(Localizer.Format("#DishNet_Picker_NoControl"), 4f);
                 return;
             }
+            bool confirmed = _confirmed.HasValue && _confirmed.Value.Id == target.Id;
+            _confirmed = null;
+            string warning = confirmed ? null : CutWarning(_dish, target);
+            if (warning != null)
+            {
+                _warned = target;
+                _warningText.text = warning;
+                _warning.SetActive(true);
+                return;
+            }
+            HideWarning();
             _dish.SetTarget(target.ToString());
             RefreshMarks();
+        }
+
+        private void HideWarning()
+        {
+            _warned = null;
+            if (_warning != null) _warning.SetActive(false);
+        }
+
+        /// <summary>
+        /// The retarget warning's text when aiming <paramref name="dish"/> at
+        /// <paramref name="target"/> would cut a hop of its vessel's command path that the dish
+        /// carries (<see cref="DishNetwork.WouldCut"/>), naming the path's far end and the first
+        /// link cut; null when it wouldn't, outside flight, or with no path.
+        /// </summary>
+        private static string CutWarning(ModuleRTAntenna dish, DishTarget target)
+        {
+            if (!HighLogic.LoadedSceneIsFlight || dish.vessel == null || dish.part == null || target.Id == dish.Target.Id) return null;
+            DishNetwork network = DishNetwork.Instance;
+            DishNode node = dish.vessel.connection?.Comm as DishNode;
+            if (network == null || node == null) return null;
+            CommNet.CommPath path = dish.vessel.connection is DishNet.Vessel.DishNetVessel own && own.CommandPath != null && own.CommandPath.Count > 0
+                ? own.CommandPath : dish.vessel.connection.ControlPath;
+            if (path == null || path.Count == 0) return null;
+            List<CommNet.CommNode> cut = network.WouldCut(node, Dish.KeyOf(dish.part.flightID, dish.part.Modules.IndexOf(dish)), target, path);
+            if (cut.Count == 0) return null;
+            return Localizer.Format("#DishNet_Picker_Cuts", NodeName(path[path.Count - 1].end), NodeName(cut[0]));
+        }
+
+        private static string NodeName(CommNet.CommNode node)
+        {
+            string name = !string.IsNullOrEmpty(node.displayName) ? node.displayName : node.name;
+            return Localizer.Format(name ?? "");
         }
 
         // ---- the window ----
@@ -260,6 +312,28 @@ namespace DishNet.UI
             _search.onSubmit.AddListener(_ => LeaveSearch());
             TypeFilters(filters.transform);
 
+            _warning = Panel("Warning", glass.transform, Choice);
+            _warning.AddComponent<Outline>().effectColor = Amber;
+            Vertical(_warning, 4f, new RectOffset(8, 8, 6, 6));
+            _warningText = Text("Text", _warning.transform, "", 12f, Amber);
+            _warningText.enableWordWrapping = true;
+            GameObject answers = Group("Answers", _warning.transform);
+            Horizontal(answers, 6f, new RectOffset(0, 0, 0, 0)).childAlignment = TextAnchor.MiddleRight;
+            Group("Space", answers.transform).AddComponent<LayoutElement>().flexibleWidth = 1f;
+            Button anyway = ActionButton(answers.transform, Localizer.Format("#DishNet_Picker_AimAnyway"));
+            Size(anyway.gameObject, 110f, 18f);
+            anyway.onClick.AddListener(() =>
+            {
+                if (!_warned.HasValue) return;
+                DishTarget target = _warned.Value;
+                _confirmed = target;
+                Pick(target);
+            });
+            Button cancel = ChoiceButton(answers.transform, Localizer.Format("#DishNet_Picker_Cancel"), out _);
+            Size(cancel.gameObject, 80f, 18f);
+            cancel.onClick.AddListener(HideWarning);
+            _warning.SetActive(false);
+
             _list = ScrollList(glass.transform, ListHeight);
             _root.SetActive(false);
             return true;
@@ -283,6 +357,7 @@ namespace DishNet.UI
                 button.onClick.AddListener(() =>
                 {
                     _dish = one;
+                    HideWarning();
                     ExpandTarget(one.Target);
                     Rebuild();
                 });
