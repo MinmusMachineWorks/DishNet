@@ -74,7 +74,7 @@ src/DishNet/                     DishNet.dll
   UI/ToolbarRegistration.cs      registers DishNet with ToolbarControl at the main menu, for the picker's toolbar button
   UI/ClickBlock.cs               a MAP_UI lock while the pointer is over a window, so map clicks don't reach the orbit under it
   PartCheck.cs                   first main menu: logs DishNet-antenna parts, auto antennas, missing transmitters
-  Integration/LightLagHook.cs    gives LightLag the command path, by reflection
+  Integration/LightLagHook.cs    gives LightLag the command path and the link model for its signal estimate, reads its queue; by reflection
 GameData/DishNet/                packaging root (Plugins/ and DishNet.version are build outputs, gitignored)
   DishNet.cfg                    DISHNET_SETTINGS
   LightLag.cfg                   LightLag's rules: the Target button isn't delayed, a pick in the picker is

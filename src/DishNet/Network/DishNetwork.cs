@@ -753,6 +753,51 @@ namespace DishNet.Network
             return best;
         }
 
+        /// <summary>
+        /// A node's antennas for LightLag's signal estimate (§8, "Next contact"), in the shape
+        /// <c>LightLagAPI.SetLinkModelProvider</c> reads: the omni (a vessel's with the bonus, a
+        /// station's range), every link relays, and each dish's range, cone and target. A network
+        /// dish names the member it aims at now, and an active-vessel dish the focused vessel now.
+        /// Null for a node that isn't a vessel or a ground station.
+        /// </summary>
+        public ConfigNode LinkModel(CommNode node)
+        {
+            var model = new ConfigNode("ANTENNAS");
+            model.AddValue("relay", true);
+            if (!(node is DishNode vessel))
+            {
+                if (!node.isHome) return null;
+                model.AddValue("omni", Stations.RangeOf(node));
+                return model;
+            }
+            model.AddValue("omni", Omni(vessel));
+            foreach (Dish dish in vessel.Dishes)
+            {
+                if (!(dish.Range > 0.0)) continue;
+                var entry = new ConfigNode("DISH");
+                entry.AddValue("range", dish.Range);
+                entry.AddValue("cosHalfAngle", dish.CosHalfAngle);
+                DishTarget target = dish.Target;
+                switch (target.Kind)
+                {
+                    case TargetKind.Vessel: entry.AddValue("vessel", target.Id); break;
+                    case TargetKind.Station: if (target.Station != null) entry.AddValue("station", target.Station); break;
+                    case TargetKind.Body: if (target.Body != null) entry.AddValue("body", target.Body.bodyName); break;
+                    case TargetKind.Network:
+                        if ((dish.Aim ?? AimNode(dish.Key)) is DishNode aim && aim.Vessel != null) entry.AddValue("vessel", aim.Vessel.id);
+                        break;
+                    case TargetKind.ActiveVessel:
+                        if (_activeNode is DishNode active && active.Vessel != null) entry.AddValue("vessel", active.Vessel.id);
+                        break;
+                }
+                model.AddNode(entry);
+            }
+            return model;
+        }
+
+        /// <summary>The range two nodes reach each other at, given each end's omni and the dish it uses (0 for none): <see cref="BestRange"/>, for LightLag's signal estimate.</summary>
+        public double ModelRange(double omniA, double dishA, double omniB, double dishB) => BestRange(omniA, dishA, omniB, dishB);
+
         public bool InRange(CommNode a, CommNode b)
         {
             double range = PairRange(a, b);

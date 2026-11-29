@@ -5,10 +5,11 @@ using CommNet;
 namespace DishNet.Integration
 {
     /// <summary>
-    /// Gives LightLag DishNet's command path (docs/DESIGN.md §8), and reads LightLag's queue for
-    /// the target picker's picks on their way, by reflection, so DishNet runs without LightLag.
-    /// With an older LightLag (no <c>SetCommandPathProvider</c>), LightLag measures along
-    /// <c>ControlPath</c>; with no <c>GetQueue</c>, the picker shows no pick on its way.
+    /// Gives LightLag DishNet's command path and link rule (docs/DESIGN.md §8), and reads
+    /// LightLag's queue for the target picker's picks on their way, by reflection, so DishNet runs
+    /// without LightLag. With an older LightLag (no <c>SetCommandPathProvider</c>), LightLag
+    /// measures along <c>ControlPath</c>; with no <c>SetLinkModelProvider</c>, its signal estimate
+    /// is off; with no <c>GetQueue</c>, the picker shows no pick on its way.
     /// </summary>
     internal static class LightLagHook
     {
@@ -29,7 +30,22 @@ namespace DishNet.Integration
             }
             set.Invoke(null, new object[] { new Func<global::Vessel, CommPath>(CommandPath) });
             Log.Info("LightLag measures delay along DishNet's command path");
+
+            MethodInfo model = api.GetMethod("SetLinkModelProvider", BindingFlags.Public | BindingFlags.Static, null,
+                new[] { typeof(Func<CommNode, ConfigNode>), typeof(Func<double, double, double, double, double>) }, null);
+            if (model == null)
+            {
+                Log.Warn("this LightLag has no SetLinkModelProvider; its signal estimate is off on DishNet");
+                return;
+            }
+            model.Invoke(null, new object[] { new Func<CommNode, ConfigNode>(LinkModel), new Func<double, double, double, double, double>(ModelRange) });
+            Log.Info("LightLag's signal estimate uses DishNet's link rule");
         }
+
+        private static ConfigNode LinkModel(CommNode node) => node == null ? null : Network.DishNetwork.Instance?.LinkModel(node);
+
+        private static double ModelRange(double omniA, double dishA, double omniB, double dishB) =>
+            Network.DishNetwork.Instance?.ModelRange(omniA, dishA, omniB, dishB) ?? 0.0;
 
         private static readonly ConfigNode[] NoQueue = new ConfigNode[0];
         private static MethodInfo _getQueue;
