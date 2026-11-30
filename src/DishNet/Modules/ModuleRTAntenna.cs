@@ -98,8 +98,11 @@ namespace DishNet.Modules
         /// <summary>Stock's module switches this antenna (see the class summary).</summary>
         private bool StockSwitched => _deployables.Count > 0;
 
-        /// <summary>EC per second while on.</summary>
-        public double Consumption => IsRTBroken || !IsRTActive ? 0.0 : EnergyCost;
+        /// <summary>
+        /// EC per second while on. A float, as RT's is: Dynamic Battery Storage reads it by reflection
+        /// and casts it to float (docs/DESIGN.md §13).
+        /// </summary>
+        public float Consumption => IsRTBroken || !IsRTActive ? 0f : EnergyCost;
 
         /// <summary>
         /// The omni an unloaded vessel's antenna has, from its saved state. On a stock-switched

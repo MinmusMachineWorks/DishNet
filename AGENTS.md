@@ -75,6 +75,14 @@ src/DishNet/                     DishNet.dll
   UI/ClickBlock.cs               a MAP_UI lock while the pointer is over a window, so map clicks don't reach the orbit under it
   PartCheck.cs                   first main menu: logs DishNet-antenna parts, auto antennas, missing transmitters
   Integration/LightLagHook.cs    gives LightLag the command path and the link model for its signal estimate, reads its queue; by reflection
+src/DishNet.Contracts/           DishNet.Contracts.dll: Contract Configurator types (§9); loads only with Contract Configurator
+  Net.cs                         shared network queries: path home, home-connected nodes, command delay, nearest control source
+  DishNetParameter.cs            base vessel parameter: once-a-second checks, 60 s grace on failure
+  Connectivity.cs                KSCConnectivity, VesselConnectivity, SignalDelay (RT's names)
+  HasAntenna.cs                  HasAntenna in RT's syntax and Contract Configurator's own
+  Coverage.cs                    CelestialBodyCoverage parameter and requirement, the DishNetCoverage scenario
+  Stations.cs                    CommandStation, ScienceStation, ControlledFrom, RelayHops
+  Requirements.cs                ActiveVesselRange, DishRangeUnlocked, and DishNet's expression methods on bodies
 GameData/DishNet/                packaging root (Plugins/ and DishNet.version are build outputs, gitignored)
   DishNet.cfg                    DISHNET_SETTINGS
   LightLag.cfg                   LightLag's rules: the Target button isn't delayed, a pick in the picker is
@@ -82,10 +90,11 @@ GameData/DishNet/                packaging root (Plugins/ and DishNet.version ar
   Transmitters.cfg               :LAST[DishNet_Transmitters]: a transmitter from each antenna's TRANSMITTER block, stock's renamed
   Networks.cfg                   :LAST[DishNet]: ModuleDishNetNetwork on every command part
   RemoteTech/*.cfg               RemoteTech's configs for stock, its own parts and other mods, with RT's :FOR[RemoteTech] passes
-  Patches/<Mod>.cfg              DishNet's own patches for mods without RT support (BreakingGround, ExplorationPack, MKS, NearFutureSpacecraft)
+  Patches/<Mod>.cfg              DishNet's own patches for mods without RT support, or to adjust one (BreakingGround, CommunityTechTree, ExplorationPack, MKS, NearFutureSpacecraft)
   Parts/                         RemoteTech's parts, and DishNet's SurfaceUplink
   Localization/                  DishNet's strings, and RemoteTech's part strings
   Textures/                      the picker's toolbar icons (38 px stock, 24 px Blizzy)
+  Contracts/                     DishNet's Contract Configurator pack: the group, one file per contract type
 docs/DESIGN.md                   design, decisions, milestones
 ckan/metadata.json               CKAN metadata template for the shared release workflow
 ```
@@ -100,6 +109,6 @@ ckan/metadata.json               CKAN metadata template for the shared release w
 
 - **Build:** `dotnet build DishNet.sln -c Release`. It fills `GameData/DishNet/` only; nothing is copied into KSP.
 - **Machine paths:** `KSPBT_GameRoot` and `KSPBT_ManagedPath` go in the gitignored `Directory.Build.props.user`. Without it, KSPBuildTools uses the default Steam path.
-- **Dependencies:** the build references ToolbarControl from the KSP install (`GameData/001_ToolbarControl`), so that install needs it (CKAN `ToolbarController`).
-- **CI:** `.github/workflows/release.yml` installs ToolbarController through CKAN, builds the solution and hands `GameData/` to `MinmusMachineWorks/KSP-Mods-CKAN`'s `release-mod.yml`. A `v*.*.*` tag publishes a release (`release_status: testing` until 1.0). MinVer derives the version from the tag. CI uses .NET 8, so the solution stays a classic `.sln`.
+- **Dependencies:** the build references ToolbarControl (`GameData/001_ToolbarControl`, CKAN `ToolbarController`) and Contract Configurator (`GameData/ContractConfigurator`, CKAN `ContractConfigurator`) from the KSP install, so that install needs both.
+- **CI:** `.github/workflows/release.yml` installs ToolbarController and ContractConfigurator through CKAN, builds the solution and hands `GameData/` to `MinmusMachineWorks/KSP-Mods-CKAN`'s `release-mod.yml`. A `v*.*.*` tag publishes a release (`release_status: testing` until 1.0). MinVer derives the version from the tag. CI uses .NET 8, so the solution stays a classic `.sln`.
 - **Tests:** none yet. An in-game harness like LightLag's is planned (`docs/DESIGN.md` §10).

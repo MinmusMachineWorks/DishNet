@@ -2,7 +2,7 @@
 
 RemoteTech's simple comms rules for KSP 1.12, built on CommNet: antennas with fixed ranges that you turn on and off, RemoteTech's part configs, and ground stations whose reach grows with the Tracking Station. It replaces stock's link rule and RealAntennas' link budget. [LightLag](https://github.com/MinmusMachineWorks/LightLag) adds light-speed delay and a command queue on top.
 
-**Status:** D2 (configs for the set). D0 (omnis) and D1 (dishes, cones and targets) have been played in game; D2's networks and Breaking Ground station dish have been played too; its mod configs, fallback antennas and Surface Uplink Array (which still borrows stock's 88-88 model) build but haven't been played yet. The plan is in `docs/DESIGN.md`.
+**Status:** D2 (configs for the set). D0 (omnis) and D1 (dishes, cones and targets) have been played in game; D2's networks and Breaking Ground station dish have been played too; its mod configs, fallback antennas and Surface Uplink Array (which still borrows stock's 88-88 model) build but haven't been played yet. D6's contracts build but haven't been played yet. The plan is in `docs/DESIGN.md`.
 
 ## How it works
 
@@ -18,6 +18,7 @@ RemoteTech's simple comms rules for KSP 1.12, built on CommNet: antennas with fi
 - **Command path:** with LightLag, commands come from the nearest control source along the network (a ground station, a crewed vessel with a control point, a command station), and LightLag measures the delay along that path. Science still goes home.
 - **Signal estimates:** with LightLag's "Signal estimates" setting on, its flight computer estimates the next contact or signal loss under DishNet's rules: omni and dish ranges, and dish cones around where their targets will be.
 - **Map view:** DishNet draws the link lines itself, with stock's mode button and colors, so they don't flicker. Two DishNet icons sit beside stock's map-mode globe, in the comms icons at the top left. The cone icon turns dish cones on and off. The options icon opens a small panel for every vessel (draw each vessel's lines as the focused one's, the globe's mode included), target lines (off, unlinked, all) and potential targets. All of it is saved for the install. In the Tracking Station, the selected vessel counts as focused while the camera is on it; move the camera to a planet or moon and every vessel's lines are drawn (so the panel has no every-vessel choice there). The path modes follow the command path. A dish aimed at a vessel or station it has no link to shows a line of chevrons pointing toward it, grey if it's out of range, amber if a body is in the way. A dish aimed at a body too far for it to reach anything there (its whole SOI out of range) shows grey too. Its cone shows in grey, lying in the plane of the body the map is focused on, alongside that line or a drawn link the dish carries, and always for a dish aimed at a body. Potential targets, where a dish could point, show the same way in amber or grey: a network dish that can't reach any member shows chevrons pointing from it toward each member, amber if a body is in the way, grey if it's out of range.
+- **Contracts** (with Contract Configurator): DishNet's own pack, a chain of network contracts. A first relay, then the home world's network (95% coverage by uncrewed relays, held for a rotation) and a dish to a moon. Then, per body as you reach it: a network, a lander network (coverage a Communotron 16 on the surface could link to), a command station with a probe flown from it, and a science station. Plus an interplanetary relay per planet once an unlocked dish reaches it, and a repeatable short-delay job at bodies with a command station. Rewards follow stock's numbers and each body's weight. DishNet also supplies Contract Configurator's RemoteTech types (`KSCConnectivity`, `HasAntenna`, `CelestialBodyCoverage` and the rest), so other packs written for RemoteTech work.
 
 ## Settings
 
@@ -37,6 +38,7 @@ In the difficulty settings, on the DishNet tab:
 
 - **Needs:** ModuleManager.
 - **Recommends:** LightLag (0.1.0 or later, for the command path).
+- **Suggests:** Contract Configurator (2.14 or later), for the contracts.
 - **Conflicts:** RealAntennas, RemoteTech, CommNet Constellation. Each replaces CommNet's network too.
 - **Other mods' antennas:**
   - Mods' own RemoteTech patches apply as they are, and so do RemoteTech's patches for other mods (DishNet keeps RemoteTech's pass names, so ModuleManager's `NEEDS[RemoteTech]` is met). Patches marked `NEEDS[!RemoteTech]` stop applying.
@@ -44,6 +46,7 @@ In the difficulty settings, on the DishNet tab:
   - Any other antenna with no RemoteTech patch gets a DishNet antenna worked out from its stock power by RemoteTech's tiers, and `KSP.log` names it (`[DishNet] auto antenna:`), so it can get a proper patch.
   - The USI Exploration Pack's RadioScience dish gets DishNet's own patch (25 Gm).
   - Breaking Ground's HG-48 gives its central station a dish while the cluster is powered (25 Gm, 0.12°, from stock's antenna power by the same tiers), default target Mission Control. A kerbal on EVA beside the station sets its target.
+- **Other contract packs:** packs written for RemoteTech's contract types work on DishNet's.
 
 ## Building
 
@@ -51,7 +54,7 @@ In the difficulty settings, on the DishNet tab:
 dotnet build DishNet.sln -c Release
 ```
 
-The KSP install the build points at needs ToolbarControl (CKAN `ToolbarController`), which the build references. The build fills `GameData/DishNet/Plugins/` and `GameData/DishNet/DishNet.version`. It doesn't copy anything into KSP: DishNet conflicts with RealAntennas, so installing it is a deliberate step. Machine paths (`KSPBT_GameRoot`, `KSPBT_ManagedPath`) go in a gitignored `Directory.Build.props.user`; without it, KSPBuildTools uses the default Steam path.
+The KSP install the build points at needs ToolbarControl (CKAN `ToolbarController`) and Contract Configurator (CKAN `ContractConfigurator`), which the build references. The build fills `GameData/DishNet/Plugins/` (`DishNet.dll`, and `DishNet.Contracts.dll`, which loads only with Contract Configurator) and `GameData/DishNet/DishNet.version`. It doesn't copy anything into KSP: DishNet conflicts with RealAntennas, so installing it is a deliberate step. Machine paths (`KSPBT_GameRoot`, `KSPBT_ManagedPath`) go in a gitignored `Directory.Build.props.user`; without it, KSPBuildTools uses the default Steam path.
 
 ## Install
 

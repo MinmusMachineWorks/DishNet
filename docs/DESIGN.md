@@ -6,7 +6,7 @@ The name is DishNet (decided 2026-11-27; free on CKAN and in the Minmus Machine 
 
 Background, in the folder above this repo: `../COMMS_COMPARISON.md` (what each mod has), `../COMMNET_RT_FEASIBILITY.md` §7 (the dish model), and the checkouts `../RemoteTech/` (`develop`) and `../src/RealAntennas` (master `4628e68`).
 
-**Status:** D0's code is written and builds (2026-11-27). It hasn't run in game yet (§11).
+**Status (2026-11-29):** D0, D1, D3 and D4 are done and played in game; D2 is done but for the Surface Uplink Array, which is left to the end. D6's code and pack load in game, with most of the pack still to play. D5 isn't started (§11).
 
 ## 1. Goals
 
@@ -474,7 +474,7 @@ A crewed base can stand in for Mission Control, so probes near it get a short de
      - **Scientists need the pilots:** a home has to be a control source too (stock connects anything that reaches a home), so a scientist alone does nothing.
      - **With fewer than 3 pilots** it's just a big relay.
      - **Not checked:** whether the Uplink's own vessel can transmit its science to itself, since its node is the home. Its crew have local control either way.
-   - **Expensive:** 8 t, 150,000 funds, 5 EC/s, on `experimentalElectrics` (1,000 science). For scale, the RA-100 costs 3,000 and MKS's 3.75 m Tundra PDU 101,250.
+   - **Expensive:** 8 t, 150,000 funds, 5 EC/s, on `experimentalElectrics` (1,000 science), or with the Community Tech Tree on `specializedCommandCenters` (also 1,000), CTT's node for big command parts (`Patches/CommunityTechTree.cfg`). For scale, the RA-100 costs 3,000 and MKS's 3.75 m Tundra PDU 101,250.
    - **Who counts:** crew who aren't inactive, with any effect in the module's comma-separated lists (`PilotEffects`, `ScienceEffects`). The defaults are `FullVesselControlSkill` (Pilots) and `ScienceSkill` (Scientists). A patch for MKS (`Patches/MKS.cfg`, `:NEEDS[KolonyTools]`) adds `LogisticsSkill`, so Quartermasters count as pilots, and `BotanySkill`, so Biologists count as scientists. The numbers stay 3 and 1. Each kerbal counts once; one with both kinds of effect fills whichever is short, pilots first.
    - **Model:** stock's Communotron 88-88 at four times the size, with its deploy animation, and no new art. (Breaking Ground's HG-48 was the first idea, but it has no attach nodes and isn't always installed.)
    - **Map view** (with the rest of the Uplink, at the end; decided 2026-11-29): a staffed Uplink shows with the ground-station icon.
@@ -514,11 +514,13 @@ The goal is network-building contracts, coverage percentages among them, and com
 
 | Pack | What it uses under RT | Notes |
 |---|---|---|
-| CleverSat (stock-scale satellite contracts) | `CelestialBodyCoverage` requirement, at least 50% of the target body | With §6 layer 2 on and no such type, its contract types fail to load |
-| Tourism (hotel contracts) | `AntennaPart` with `partModule = ModuleRTAntenna` | Works with §6 layer 1; needs no type |
+| CleverSat (stock-scale satellite contracts) | `CelestialBodyCoverage` requirement, at least 50% of the target body | Loads on DishNet's type (played 2026-11-29). Not in DishNet's plan (decided 2026-11-29): unmaintained since 2019, and stock's satellite contracts cover the same ground better (new, moved and network satellites) |
+| Tourism (hotel contracts) | `AntennaPart` with `partModule = ModuleRTAntenna` | Works with §6 layer 1; needs no type (its RT patches apply and it loads, 2026-11-29) |
+| Tourism Overhaul (hotel contracts) | `PartValidation` with `partModule = ModuleDataTransmitter`, no RT patch | Matches `ModuleDishNetTransmitter`: Contract Configurator's `PartHasModule` also accepts a module whose base class name matches (checked in its source, 2026-11-29). Installed in the play install, not yet played |
 | Real Career (a replacement for stock's contracts), LRTR and an RP-0 fork (both RSS, RP-1-style) | `KSCConnectivity`, `VesselConnectivity` | Work with DishNet's types of the same name |
 | RemoteTech contract pack | All of them | Not a target |
 | CommNet Relays | Contract Configurator's own CommNet `HasAntenna` (antenna power) | Not RT-specific; broken under RA, which zeroes antenna power |
+| Constellations (satellite and relay constellations, replaces stock's satellite contracts) | Contract Configurator's own `HasAntenna` (`antennaType = RELAY`, `minAntennaPower`) | Not used (checked 2026-11-29): DishNet's transmitters on RT parts are `DIRECT` at 500,000 power, so its relay contracts can't be met with them |
 | Stock satellite and part contracts | The "Antenna" contract objective module | |
 
 **How Contract Configurator registers types** (`ContractConfigurator.cs`):
@@ -529,13 +531,13 @@ The goal is network-building contracts, coverage percentages among them, and com
 
 ### DishNet's Contract Configurator types
 
-**`DishNet.Contracts.dll`**, in DishNet's folder, with `KSPAssemblyDependency("ContractConfigurator", 2, 0)` so it loads only when Contract Configurator is installed. It's adapted from `CC_RemoteTech` (about 1,500 lines), with RT's type names and keys:
+**`DishNet.Contracts.dll`** (`src/DishNet.Contracts`), in DishNet's `Plugins` folder, with `KSPAssemblyDependency("ContractConfigurator", 2, 0)` so it loads only when Contract Configurator is installed. It's adapted from `CC_RemoteTech` (about 1,500 lines), with RT's type names and keys:
 
 | Type | Kind | DishNet's check |
 |---|---|---|
-| `KSCConnectivity` | parameter | `vessel.connection.IsConnectedHome`, debounced against network rebuilds as RT's is |
+| `KSCConnectivity` | parameter | the vessel's node has a path home: a search from the home nodes, redone once per network rebuild |
 | `VesselConnectivity` | parameter | a direct link between the vessel and a named vessel |
-| `SignalDelay` | parameter | LightLag's delay along the command path; path length ÷ c without LightLag. RT measures to the KSC; DishNet keeps the command path on purpose, so it matches the delay LightLag applies |
+| `SignalDelay` | parameter | the command path's length ÷ c, the delay LightLag applies to that path. RT measures to the KSC; DishNet keeps the command path on purpose, so it matches what the player feels |
 | `HasAntenna` | parameter | Both syntaxes. RT's (`antennaType` Omni or Dish, `minRange`, `maxRange`, `targetBody`, `activeVessel`) reads `ModuleRTAntenna`. Contract Configurator's own (`antennaType` RELAY, TRANSMIT or EITHER, `minAntennaPower`) reads stock's antenna power, as before |
 | `CelestialBodyCoverage` | parameter and requirement | below |
 | `ActiveVesselRange` | requirement | as RT |
@@ -545,6 +547,9 @@ The goal is network-building contracts, coverage percentages among them, and com
 | `RelayHops` (new) | parameter | the vessel's path home has at least `minHops` links, so it goes through a relay |
 | `DishRangeUnlocked` (new) | requirement | an unlocked part has a dish with at least `minRange`, whatever the part or mod |
 | `IsStar()` (new) | expression method on a body | KSP's `CelestialBody.isStar`. Contract Configurator only treats its first body as the sun (`IsSun()`), so a planet pack's second star would otherwise count as a planet. Registered through `ExpressionParser.RegisterMethod`, which is public |
+| `CompletedContract("type")` (new) | expression method on a body | a contract of that type with this body as its target was completed. Contract Configurator's `CompleteContract` requirement counts every body together, so per-body chains use this in their body lists |
+| `NearestChild()` (new) | expression method on a body | the body orbiting it with the smallest semi-major axis (Contract Configurator's lists have no minimum) |
+| `DishCanReach()` (new) | expression method on a body | an unlocked dish (as `DishRangeUnlocked`) reaches the body from the home world at their farthest: the orbits' apoapses (from each parent's center) summed from each body up to the one they both orbit |
 
 **`RemoteTechCoverage()`:** this expression is in Contract Configurator's core, not in `CC_RemoteTech`. It reads `CC_RemoteTech`'s tracker and returns 1.0 when RT isn't there, so DishNet can't take it over. Packs using it see full coverage. DishNet's pack uses the `CelestialBodyCoverage` requirement instead.
 
@@ -564,12 +569,13 @@ The goal is network-building contracts, coverage percentages among them, and com
   - **Uncrewed only** (`uncrewedOnly`, decided 2026-11-27): the vessel covering the point and every relay on its path home have no crew. Ground stations, including a staffed Uplink, still count as home. It's one more filter on the same pass, so both results are kept. Off by default, which is RT's meaning for other packs such as CleverSat; DishNet's own pack turns it on everywhere.
   - **The point's own antenna:** none by default (RT's meaning: what the network reaches). A contract can set `terminalRange` for a stricter Standard-model check: a distance, or `terminalPart` (a part name, such as `longAntenna`, the Communotron 16) to use that part's configured omni range, so it follows a planet pack's antenna scaling.
   - **Points:** a Fibonacci lattice of 64 points over the whole body, poles included. The altitude is per body, 10 km by default.
-  - **Timing:** a whole body is checked at one instant. Bodies with an active contract or offer are checked every few seconds, the rest every minute or so. Results are saved in a `ScenarioModule`.
+  - **Timing:** a whole body is checked at one instant, when a contract asks for it: an active contract's result is reused for up to 5 s, an offer's requirement for up to 60 s. Results are saved in the `DishNetCoverage` `ScenarioModule`.
   - `minCoverage` and `maxCoverage` work as in RT, so a contract can be offered only while coverage is poor.
+  - **How much one relay covers:** a point at 10 km has a horizon of its own, about 10° of arc on Kerbin, so a relay sees points out to its own horizon angle plus that. At full-radius occlusion, a relay at 1,087 km covers about 42% of Kerbin's points and one at 187 km about 20%; a ground station covers about 1% (measured 2026-11-29). With `debug = true`, each coverage pass logs its count, the occluder radius used for the body and each node's points.
 
 ### DishNet's own pack (shape decided 2026-11-27)
 
-`GameData/ContractPacks/DishNet/`, with designs written fresh.
+`GameData/DishNet/Contracts/`, one file per contract type plus `DishNet.cfg` with the group, with designs written fresh. Contract Configurator reads contract configs wherever they are under `GameData`, and without it the files are inert. The group's agent is Contract Configurator's own Satellites agency, so the pack needs no logo of its own.
 
 **Shape:**
 - **Milestone chains:** one-time contracts (`maxCompletions = 1`), each offered after the one before it (`CompleteContract`).
@@ -578,9 +584,9 @@ The goal is network-building contracts, coverage percentages among them, and com
   - **Reach:** a point counts if the network reaches it at all (RT's meaning).
   - **Lander:** a point counts only if a Communotron 16 there could link to the network (`terminalPart = longAntenna`: 2.5 Mm in stock, 10 Mm with JNSQ's patch, 15 Mm with KSRSS's). Under the Standard model that means a relay within that range of the point, so lower orbits and more satellites.
   - A body's chain has one reach stage, then one lander stage, so a network gets upgraded over time (decided 2026-11-27: no 50% step).
-  - **What the difference means:** a reach point counts if some home-connected antenna's range covers it, whatever is on the ground. A lander point also needs the link to close with a Communotron 16 at the point (stock figures from here on: 2.5 Mm). Under the Standard model a link's range is the shorter of the two ends, so every point has to be within 2.5 Mm of a relay that can see it. To cover a lander anywhere on its visible face, a relay has to orbit below about 2.3 Mm over the Mun, 2.2 Mm over Duna and 2.05 Mm over Laythe (from (R + h)² ≤ 2.5² + R²). These figures use the body's true radius. Stock occlusion, which DishNet's links use (§3), shrinks a body to 0.9 of its radius in vacuum (0.75 with an atmosphere), so relays see a little past the true horizon and the limits come out somewhat higher. Each relay then sees less of the body, so it takes more of them. If every relay that covers the body does it with antennas of 2.5 Mm or less, the two tiers are the same and the network passes both at once.
-- **Hold times:** a network condition has to hold without a break (Contract Configurator's `Duration`) for one rotation of the body, between 6 hours and 10 days. Coverage points turn with the body, so a full rotation tests every longitude. For example: Kerbin 6 h, Minmus about 1.9 days, Duna about 3, the Mun about 6.4, Moho capped at 10. Station contracts and interplanetary relays hold for 1 day (decided 2026-11-27). First relay and Moon dish complete at once.
-  - **Short dips don't count** (decided 2026-11-27): 95% of 64 points is 61, so one point dropping out for a moment would restart the hold. DishNet's parameters report a failure only after it has lasted 60 s.
+  - **What the difference means:** a reach point counts if some home-connected antenna's range covers it, whatever is on the ground. A lander point also needs the link to close with a Communotron 16 at the point (stock figures from here on: 2.5 Mm). Under the Standard model a link's range is the shorter of the two ends, so every point has to be within 2.5 Mm of a relay that can see it. To cover a lander anywhere on its visible face, a relay has to orbit below about 2.3 Mm over the Mun, 2.2 Mm over Duna and 2.05 Mm over Laythe (from (R + h)² ≤ 2.5² + R²). These figures use the body's true radius. Stock occlusion, which DishNet's links use (§3), shrinks a body to 0.9 of its radius in vacuum (0.75 with an atmosphere) with the difficulty settings' default occlusion multipliers, so relays see a little past the true horizon and the limits come out somewhat higher. Each relay then sees less of the body, so it takes more of them. If every relay that covers the body does it with antennas of 2.5 Mm or less, the two tiers are the same and the network passes both at once.
+- **Hold times:** a network condition has to hold without a break (Contract Configurator's `Duration`) for one rotation of the body, between 6 hours and 10 Kerbin days (21,600 to 216,000 s). Coverage points turn with the body, so a full rotation tests every longitude. For example: Kerbin 6 h, Minmus about 1.9 days, Duna about 3, the Mun about 6.4, Moho capped at 10. Station contracts and interplanetary relays hold for 1 day (decided 2026-11-27). First relay and Moon dish complete at once.
+  - **Short dips don't count** (decided 2026-11-27): 95% of 64 points is 61, so one point dropping out for a moment would restart the hold. DishNet's parameters report a failure only after it has lasted 60 s of game time.
 - **Rewards:** stock's own numbers (`Contracts.cfg`). Funds are multiplied by the target body's multiplier (`@targetBody.Multiplier()`, stock's contract destination weight, which is the body's recovery value); reputation isn't, as in stock. Science rewards are 0, as for stock satellites.
   - **How Contract Configurator pays** (`ConfiguredContract.cs`): it passes its rewards to stock's `SetFunds`, `SetReputation` and `SetScience`. Stock then multiplies them by the contract's prestige (1, 1.25 or 1.5 for trivial, significant and exceptional, from `GameVariables`) and by the difficulty's gain settings, as for its own contracts. A milestone is offered at whichever prestige the contract system rolls, so the table's numbers are the trivial ones.
   - By default it also hands over the target body, and stock then multiplies funds, reputation and science by the body's weight. DishNet's group sets `useTargetBodyForReward = false` and multiplies funds itself, so reputation isn't scaled and the weight isn't applied twice.
@@ -594,12 +600,14 @@ The goal is network-building contracts, coverage percentages among them, and com
 |---|---|---|---|
 | First relay | Start | An uncrewed probe has `KSCConnectivity` with `RelayHops` of at least 2, through uncrewed relays | Satellite × 1 |
 | Home network | First relay | Reach coverage of the home world (`HomeWorld()`; Kerbin in stock) of at least 95%, held | Satellite × 1.5 |
-| Moon dish | First relay; the home world has a moon (`HomeWorld().Children()`); and a dish that reaches the nearest one unlocked (`DishRangeUnlocked`, `minRange` = its apoapsis: the Mun's 12 Mm in stock, so any DishNet dish passes) | An uncrewed vessel in the home world's sphere of influence, connected home, with a dish aimed at one of its moons (`HasAntenna`) | Satellite × 0.5 |
+| Moon dish | First relay; the home world has a moon (`HomeWorld().Children()`); and a dish that reaches the nearest one unlocked (`DishRangeUnlocked`, `minRange` = `NearestChild()`'s apoapsis plus the home world's radius: the Mun's 12.6 Mm in stock, so any DishNet dish passes) | An uncrewed vessel in the home world's sphere of influence, connected home, with a dish aimed at one of its moons (`HasAntenna`) | Satellite × 0.5 |
 | *Body* network | Home network, and orbiting the body (`HaveOrbited`) | Reach coverage of at least 95%, held | Satellite × 2 |
 | *Body* lander network | *Body* network, and the body has a surface (`HasSurface()`, so not Jool) | Lander coverage of at least 95%, held | Satellite × 2 |
-| Interplanetary relay, *planet* | Home network, and a dish that reaches the planet unlocked (`DishRangeUnlocked`, `minRange` = the home world's apoapsis + the planet's, `Orbit().Apoapsis()`) | An uncrewed vessel in the home world's sphere of influence, connected home, with a dish aimed at the planet, and an uncrewed vessel in the planet's sphere of influence connected home, held for 1 day | Satellite × 1.5 |
+| Interplanetary relay, *planet* | Home network, and a dish that reaches the planet unlocked (`DishCanReach()`: the home world's apoapsis + the planet's) | An uncrewed vessel in the home world's sphere of influence, connected home, with a dish aimed at the planet, and an uncrewed vessel in the planet's sphere of influence connected home, held for 1 day | Satellite × 1.5 |
 | Remote command, *body* | *Body* network | A `CommandStation` landed or splashed on the body, or in orbit in its sphere of influence (decided 2026-11-27, so Jool gets one too), and a probe in the body's sphere of influence `ControlledFrom` it, held | Outpost × 1 |
 | Science station, *body* | Remote command on that body, the body has a surface (`HasSurface()`), and the Uplink unlocked (`PartUnlocked`) | A `ScienceStation` landed or splashed on the body, held | Outpost × 1.5 |
+
+**Per-body chains:** each per-body contract picks its body in a `DATA` node, at random from a list of the bodies it's open for (`AllBodies().Where(...)`, with `CompletedContract` for the stage before and against repeating this one), with `uniquenessCheck = CONTRACT_ACTIVE` so one body has one offer or contract of a type at a time. An empty list means no offer. Remote command's station group has no hold of its own: it defines its vessel as soon as it's met, and the probe's day starts from there.
 
 Every coverage contract uses `uncrewedOnly`. *Body* runs over every body except stars and the home world, as each is reached; *planet* over every body orbiting the sun (`Sun()`) except stars and the home world. The interplanetary relays replace the single deep-space link, and their dish-range gate replaces its Tracking Station gate. Every body chain needs the home network done (decided 2026-11-27); RT's pack instead needs Kerbin at least 70% covered. The Uplink's price (150,000) is covered by Science station once the body multiplier applies.
 
@@ -660,14 +668,14 @@ The RT pack (`src/ContractPack-RemoteTech`, last changed 2018) has 11 contract t
 - **Home network first:** body chains need the home network done.
 - **Not added: set constellations.** Coverage already proves the network works. They could come back as an optional "named ring" contract.
 
-**Needs:** Contract Configurator in the set. It isn't in the set today (SCANsat recommends it).
+**Needs:** Contract Configurator in the set (installed 2026-11-29 on both machines; SCANsat recommends it too).
 
 ## 10. Repo and build
 
 - **Repo:** `MinmusMachineWorks/DishNet`, laid out like LightLag (one solution, `GameData/DishNet/`, `ckan/metadata.json`, the shared `release-mod.yml`).
 - **Dependencies:** ModuleManager; ToolbarControl (CKAN `ToolbarController`, which brings ClickThroughBlocker) for the target picker's toolbar button on stock's toolbar or Blizzy's (decided 2026-11-28, asked for that day); Harmony2 only if a patch turns out to be needed.
-- **Recommends:** LightLag (decided 2026-11-27), at least the first release with the command-path hook (§8). Not a dependency: DishNet works without it, and the `SignalDelay` contract falls back to path length ÷ c (§9).
-- **Suggests:** Contract Configurator, for DishNet's contract pack (§9).
+- **Recommends:** LightLag (decided 2026-11-27), at least the first release with the command-path hook (§8). Not a dependency: DishNet works without it, and the `SignalDelay` contract measures the path itself (§9).
+- **Suggests:** Contract Configurator, for DishNet's contract pack (§9). The build of `DishNet.Contracts.dll` references it from the KSP install.
 - **Conflicts:** RealAntennas, RemoteTech, CommNet Constellation.
 - **Docs:** `AGENTS.md`, `README.md`, `docs/DESIGN.md` from the start, with LightLag's Rule #1.
 - **Tests:** an in-game harness like LightLag's: a link appears and drops at the expected distances, a cone sees and stops seeing a target, target changes are delayed and saved under LightLag.
@@ -680,7 +688,7 @@ The RT pack (`src/ContractPack-RemoteTech`, last changed 2018) has 11 contract t
 4. **D3, map view** (link lines, dish cones and target lines, and the rebuild cap built 2026-11-28 and played; the record of which antennas carry each link (§3) built that day; the map options built and played that day; the target picker built and played 2026-11-28 and 29, all but the map hover and link hints, put off to the end): DishNet's own link lines, drawn with pooled renderers as RA's `RACommNetUI` does, in place of stock's (which flicker, §13); cones and dish-to-target lines. The staffed Uplink's ground-station icon moved to the Uplink's own work at the end (D2, decided 2026-11-29). A cap on how often stock's timer rebuilds the network in high time warp (about one rebuild per frame from 1,000×, §13 "Performance"), weighed against links lagging further behind in game time. Then the target picker window (§4), with the retarget warning; its map highlight is put off to the end (2026-11-28, possibly not needed).
 5. **D4, LightLag estimate** (done 2026-11-29, played in game): the link-model hook in `LightLagAPI` (`SetLinkModelProvider`), DishNet's link model registered, the estimate on for DishNet's network (§8).
 6. **D5, planet packs:** per-pack antenna scaling patches (KSRSS, Sigma Dimensions; JNSQ's own RT patch already applies) and the Kerbal Konstructs station check.
-7. **D6, contracts:** `DishNet.Contracts.dll` (§9) with coverage, then DishNet's pack. Until then, a pack that uses RT's coverage requirement (CleverSat) fails to load its contract types once §6 layer 2 is on.
+7. **D6, contracts** (code and pack done 2026-11-29; every type loads in game, First relay played, with CleverSat and Tourism loading on DishNet's types; stock's satellite contracts stay, CleverSat isn't used): `DishNet.Contracts.dll` (§9) with coverage, then DishNet's pack in `GameData/DishNet/Contracts/`. Still to play: the rest of the pack.
 
 ## 12. Your picks
 
@@ -714,6 +722,17 @@ All decided on 2026-11-27.
 - **ToolbarControl's assembly name (seen in game 2026-11-28):** KSPBuildTools writes a `KSPAssemblyDependency` for each `ModReference`, named by the reference, and KSP skips a dll whose dependency no loaded assembly declares. `ToolbarControl.dll` declares itself `ToolbarController`, so the reference is named that (in `DishNet.csproj`); named `ToolbarControl`, DishNet didn't load at all. The generated `obj/.../DishNet.AssemblyInfo.cs` can stay stale across incremental builds, so a change there needs a clean build.
 - **Stock's tooltip is one line (seen in game 2026-11-28):** `Tooltip_Text` sizes itself to its text without wrapping, so a long tip (the map options') ran off the screen. `Widgets.Wrap` breaks DishNet's tooltip text into lines of at most 60 characters at spaces; `Widgets.Tooltip` and the map buttons' tips go through it.
 - **Clicks through a window onto the map (seen in game 2026-11-28):** a click on the picker over the vessel's own orbit also opened stock's add-maneuver menu. uGUI raycasts stop most of stock's clicks (`OrbitRenderer.OrbitCast` and the cameras ask `EventSystem.IsPointerOverGameObject`), but `OrbitTargeter.LateUpdate`'s cast on the vessel's own patches asks only for a `MAP_UI` control lock. So `UI/ClickBlock` holds that lock while the pointer is over the picker or the map options panel, set in `Update` before the targeter's `LateUpdate`, and kept through the frame a click closes the window in. ClickThroughBlocker is for IMGUI windows, so it doesn't cover these. LightLag's flight computer does the same.
+- **ReStock blacklists stock's 88-88 model (found in game 2026-11-29):** `Restock.restockblacklist` stops `Squad/Parts/Utility/commDish88-88/` loading, so with ReStock the Surface Uplink Array, built on that model, fails to compile and doesn't exist, and DishNet's Science station contract fails to load (its `PartUnlocked` requirement names the part). Put off for now (the owner's play install leaves the Uplink out); the fix is a `NEEDS[ReStock]` patch that points the part at `ReStock/Assets/Communication/restock-antenna-stack-4` with ReStock's 88-88 keys (`animationName = Deploy`, `pivotName = Dish`, `ModuleRestockDepthMask`).
+- **Other mods read `ModuleRTAntenna` by reflection (found 2026-11-29):** Dynamic Battery Storage's RemoteTech handler reads the module's `Consumption` property and casts the boxed value to `float`, so a `double` there would throw on every DishNet antenna. DishNet keeps RT's member types for anything another mod reads: `Consumption` is a `float`, as RT's is.
+- **Probes Before Crew's RemoteTech patch applies under DishNet (found 2026-11-29):** its `ZsRemoteTechPatch.cfg` runs `:AFTER[RemoteTech]:NEEDS[CommunityTechTree]`, and DishNet's `:FOR[RemoteTech]` passes satisfy that. It moves RT's parts in the tree (the DP-10 goes to `start`) and changes four `Mode1DishRange` values: HG-55 25 → 10 G, RA-15 20 → 25 G, RA-100 250 → 100 G, CommTech-1 350 → 250 G. The owner accepts them for the play install. Its other file, `:AFTER[RemoteTech-Antennas]`, never runs. PBC puts the Stayputnik on `start`, while the built-in 3 km probe omni (`ModuleRTAntennaPassive`) still needs `unmannedTech`, so early probes need a DP-10.
+- **Filter Extensions Default Config's RemoteTech patch applies under DishNet (found in the play install's log 2026-11-29):** `zFinal_FilterExtensions/zzz_RemoteTechAddMissingModuleSPUPassive.cfg` (Gordon Dry's, shipped by CKAN's `FilterExtensionsDefaultConfig`) runs under `NEEDS[RemoteTech]`. In the play install it applied 318 times, and the count of parts with a DishNet antenna went from 96 to 143. Its patches run `:AFTER[RemoteTech]`, before DishNet's `:LAST[DishNet]` fallback, and do this:
+  - **Probes:** every probe's built-in omni is raised to 35 km, or 300 km for probes over 1 t, instead of DishNet's 3 km. Probes without one get it, so the generic probe rule skips them.
+  - **Crewed pods:** each gets a 35 km to 300 km built-in omni and a `ModuleSPU`, so it can be flown without crew.
+  - **Tech gates:** the modules are switched off by `moduleIsEnabled = false`, with `PARTUPGRADE`s on `unmannedTech` and `advUnmanned` to switch them back on. DishNet doesn't read `moduleIsEnabled`, so they work from the start.
+  - **Transmitters:** at `:FINAL` it removes every `ModuleDataTransmitter*` from parts with RT modules. `ModuleDishNetTransmitter` doesn't match that name.
+  - **Broken upgrade parts:** its two upgrade-icon parts point at a model path that doesn't exist (`zFinal/RT_Mod/...`), so they fail to compile.
+
+  DishNet can't switch it off from a patch. The fix is to delete that one file; it was moved to the Trash in the play install on 2026-11-29. CKAN puts it back if Filter Extensions Default Config is updated or reinstalled. Its sibling `zzz_AntennaClassDescriptions.cfg` only runs `NEEDS[!RemoteTech]`, so it's inert.
 - **Load order with LightLag:** none expected. LightLag reads the network after each rebuild.
 - **Settings tabs hold three columns (found in game 2026-11-27):** with more than three on one tab, KSP's difficulty window splits it into pages ("Advanced (1)", "Advanced (2)"), but every page's button checks only the tab, so all pages light up and draw at once and the window's layout breaks (`DifficultyOptionsMenu.CreateDifficultWindow`). Stock's Advanced tab already has three (stock's, CommNet's, LightLag's "Signal Delay"), so DishNet's settings have their own tab.
 - **`ModuleDeployablePart.SetUIWrite(false)` doesn't hide its buttons for long (found in game 2026-11-27):** it clears the Extend and Retract events' `active` flag once, but the module sets `active` again on each state change and never reads the override. Hiding them takes clearing `guiActive`, `guiActiveEditor` and `guiActiveUnfocused`, which nothing in the module turns back on. DishNet now keeps stock's buttons as the switch, so it hides only the status line (`showStatus` and the field's flags, since stock's `OnStart` and `SetUIRead` show it from `showStatus`).

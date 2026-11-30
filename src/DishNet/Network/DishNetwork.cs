@@ -630,6 +630,22 @@ namespace DishNet.Network
         }
 
         /// <summary>
+        /// The outer radius of the occluder nearest <paramref name="body"/>'s center as of the last
+        /// rebuild, 0 with none: what blocks a line at that body (for the coverage debug line).
+        /// </summary>
+        public double OccluderRadius(CelestialBody body)
+        {
+            double best = double.MaxValue, radius = 0.0;
+            if (body == null) return 0.0;
+            for (int i = 0; i < _occluderCount; i++)
+            {
+                double d = (_occluders[i].position - body.position).sqrMagnitude;
+                if (d < best) { best = d; radius = _occluders[i].radius; }
+            }
+            return radius;
+        }
+
+        /// <summary>
         /// The bodies' positions and outer radii, copied once per rebuild after stock has moved them.
         /// An occluder with no radius is one stock never lets block (<c>OccluderHorizonCulling</c>
         /// with a zero axis).
@@ -797,6 +813,38 @@ namespace DishNet.Network
 
         /// <summary>The range two nodes reach each other at, given each end's omni and the dish it uses (0 for none): <see cref="BestRange"/>, for LightLag's signal estimate.</summary>
         public double ModelRange(double omniA, double dishA, double omniB, double dishB) => BestRange(omniA, dishA, omniB, dishB);
+
+        /// <summary>
+        /// Whether <paramref name="node"/> reaches a point in space that has an omni of
+        /// <paramref name="terminalOmni"/> (the coverage check, §9 "Coverage"), with this rebuild's
+        /// range settings, positions and occluders, so the point should be worked out in the same
+        /// frame as the rebuild. In range of the node's omni, or of its longest dish whose cone,
+        /// centered on its target, contains the point (a dish aimed at the active vessel counts,
+        /// as in RemoteTech); then line of sight, with the point's body blocking. Infinity for
+        /// <paramref name="terminalOmni"/> means what the network reaches, whatever is there.
+        /// </summary>
+        public bool Reaches(CommNode node, Vector3d point, double terminalOmni)
+        {
+            if (node == null || !(terminalOmni > 0.0)) return false;
+            Vector3d from = node.precisePosition;
+            Vector3d to = point - from;
+            double distance = to.magnitude + node.distanceOffset;
+            double dish = 0.0;
+            if (node is DishNode vessel)
+                for (int i = 0; i < vessel.Dishes.Count; i++)
+                {
+                    Dish one = vessel.Dishes[i];
+                    if (!(one.Range > dish)) continue;
+                    if (!one.Prepared) Prepare(ref one, node);
+                    if ((one.HasCone && LinkRule.InUnitCone(one.Ux, one.Uy, one.Uz, to.x, to.y, to.z, one.CosHalfAngle))
+                        || one.Target.Kind == TargetKind.ActiveVessel)
+                        dish = one.Range;
+                }
+            double terminal = double.IsInfinity(terminalOmni) ? double.MaxValue : terminalOmni;
+            double range = BestRange(Omni(node), dish, terminal, 0.0);
+            if (!(range > 0.0) || distance >= range) return false;
+            return InSight(from, node.occluder, point, null, Math.Max(distance, 0.0));
+        }
 
         public bool InRange(CommNode a, CommNode b)
         {

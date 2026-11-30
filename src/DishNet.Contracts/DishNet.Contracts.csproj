@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- DishNet's Contract Configurator types (docs/DESIGN.md §9). A separate assembly beside
+       DishNet.dll in GameData/DishNet/Plugins, so DishNet itself doesn't need Contract
+       Configurator: KSP loads this one only when Contract Configurator is installed (the
+       KSPAssemblyDependency KSPBuildTools writes from the ModReference below). -->
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>DishNet.Contracts</RootNamespace>
+    <AssemblyName>DishNet.Contracts</AssemblyName>
+    <LangVersion>8</LangVersion>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <Prefer32Bit>false</Prefer32Bit>
+    <MinVerTagPrefix>v</MinVerTagPrefix>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MinVer" Version="4.*" PrivateAssets="All" />
+    <PackageReference Include="KSPBuildTools" Version="1.1.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../DishNet/DishNet.csproj">
+      <Private>False</Private>
+    </ProjectReference>
+  </ItemGroup>
+
+  <!-- CI installs it through CKAN. The name is the one in ContractConfigurator.dll's own
+       KSPAssembly attribute; KSP skips DishNet.Contracts.dll if no loaded assembly has it. -->
+  <ItemGroup>
+    <ModReference Include="ContractConfigurator">
+      <DLLPath>GameData/ContractConfigurator/ContractConfigurator.dll</DLLPath>
+      <CKANIdentifier>ContractConfigurator</CKANIdentifier>
+      <KSPAssemblyVersion>2.0</KSPAssemblyVersion>
+    </ModReference>
+  </ItemGroup>
+
+</Project>
