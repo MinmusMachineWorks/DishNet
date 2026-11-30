@@ -674,7 +674,7 @@ The RT pack (`src/ContractPack-RemoteTech`, last changed 2018) has 11 contract t
 
 - **Repo:** `MinmusMachineWorks/DishNet`, laid out like LightLag (one solution, `GameData/DishNet/`, `ckan/metadata.json`, the shared `release-mod.yml`).
 - **Dependencies:** ModuleManager; ToolbarControl (CKAN `ToolbarController`, which brings ClickThroughBlocker) for the target picker's toolbar button on stock's toolbar or Blizzy's (decided 2026-11-28, asked for that day); Harmony2 only if a patch turns out to be needed.
-- **Recommends:** LightLag (decided 2026-11-27), at least the first release with the command-path hook (§8). Not a dependency: DishNet works without it, and the `SignalDelay` contract measures the path itself (§9).
+- **Recommends:** LightLag (decided 2026-11-27), at least 0.1.0, LightLag's first release, which has the command-path hook (§8). Not a dependency: DishNet works without it, and the `SignalDelay` contract measures the path itself (§9).
 - **Suggests:** Contract Configurator, for DishNet's contract pack (§9). The build of `DishNet.Contracts.dll` references it from the KSP install.
 - **Conflicts:** RealAntennas, RemoteTech, CommNet Constellation.
 - **Docs:** `AGENTS.md`, `README.md`, `docs/DESIGN.md` from the start, with LightLag's Rule #1.

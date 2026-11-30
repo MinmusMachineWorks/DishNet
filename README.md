@@ -58,7 +58,11 @@ The KSP install the build points at needs ToolbarControl (CKAN `ToolbarControlle
 
 ## Install
 
-Remove RealAntennas (or RemoteTech, or CommNet Constellation) first, then copy `GameData/DishNet` into KSP's `GameData`. DishNet needs ModuleManager and ToolbarControl (with its ClickThroughBlocker); CKAN installs them.
+Install through CKAN as `DishNet`, after adding the [Minmus Machine Works repository](https://github.com/MinmusMachineWorks/KSP-Mods-CKAN). Releases are `testing` until 1.0, so CKAN offers them only with `ckan stability set --mod DishNet testing` (or a testing tolerance for the instance).
+
+- **Requires:** ModuleManager and ToolbarControl (with its ClickThroughBlocker).
+- **Recommends:** LightLag.
+- **Conflicts with:** RealAntennas, RemoteTech and CommNet Constellation, which replace CommNet themselves.
 
 ## License
 

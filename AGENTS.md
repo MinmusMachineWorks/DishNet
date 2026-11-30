@@ -35,7 +35,7 @@ Read these before changing anything:
 - Comments describe the code as it is, not its history ("was", "used to", "now").
 - If you find docs that are already wrong, fix them or flag them.
 - **Licensing isn't a constraint.** These mods are for the owner's own use. Code and configs from RemoteTech, RealAntennas or any other mod can be reused when that's the simplest route.
-- **DishNet is installed in the owner's KSP for testing** (RealAntennas is removed there). Copy `GameData/DishNet` into it only when asked to test a build.
+- **DishNet is installed in the owner's KSP from CKAN** (its releases; RealAntennas is removed there). Copy a dev build's `GameData/DishNet` into it only when asked to test a build; a CKAN reinstall or upgrade puts the release back.
 
 ## Repo layout
 
