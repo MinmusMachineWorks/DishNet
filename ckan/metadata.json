@@ -20,7 +20,7 @@
   "recommends": [
     {
       "name": "LightLag",
-      "min_version": "0.1.0"
+      "min_version": "0.2.0"
     }
   ],
   "suggests": [

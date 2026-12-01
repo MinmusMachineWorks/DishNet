@@ -18,7 +18,7 @@ namespace DishNet.MapUI
     /// <item>The rest follows <see cref="MapOptions"/>: whose lines (the focused vessel's, or every
     /// vessel's as if each were focused, stock's mode included); target lines (chevrons toward the
     /// target); dish cones (grey edges), shown with their dish's target line or a drawn link the dish
-    /// carries; and, for a
+    /// carries, on any vessel at an end of a drawn link, in scope or not; and, for a
     /// network dish with no member, chevrons from it toward each member (amber if a body is in the way,
     /// grey if out of range).</item>
     /// <item>The focused vessel is the active vessel in flight, and in the Tracking Station the
@@ -173,11 +173,26 @@ namespace DishNet.MapUI
             foreach (DishNode scoped in _scope)
                 if (scoped.Dishes.Count > 0 && (options.Cones || options.Targets != TargetShow.Off || options.PotentialTargets))
                     DrawDishes(scoped, options.Cones, options.Targets, options.PotentialTargets);
+            // Cones follow the drawn links: a dish at either end of one that carries it shows its
+            // cone, whoever's in scope (a relay on the focused vessel's path, say).
+            if (options.Cones && _drawn.Count > 0)
+            {
+                _ends.Clear();
+                foreach (CommLink link in _drawn)
+                {
+                    if (link.a is DishNode a && a.Vessel != null && a.Dishes.Count > 0 && !_scope.Contains(a)) _ends.Add(a);
+                    if (link.b is DishNode b && b.Vessel != null && b.Dishes.Count > 0 && !_scope.Contains(b)) _ends.Add(b);
+                }
+                foreach (DishNode end in _ends) DrawDishes(end, true, TargetShow.Off, false, linkedOnly: true);
+            }
             FlushChevrons();
         }
 
         /// <summary>The vessels whose lines are drawn this frame (<see cref="EveryVessel"/>).</summary>
         private readonly List<DishNode> _scope = new List<DishNode>();
+
+        /// <summary>Vessels outside <see cref="_scope"/> at an end of a drawn link, for their cones.</summary>
+        private readonly HashSet<DishNode> _ends = new HashSet<DishNode>();
 
         /// <summary>Whether the focused vessel is in the network, so stock's other link modes have something to draw.</summary>
         private bool HasNode => vessel != null && vessel.connection != null && vessel.connection.Comm?.Net != null;
@@ -279,9 +294,11 @@ namespace DishNet.MapUI
         /// carries (<see cref="ConeCarriesDrawnLink"/>), and of every
         /// dish aimed at a body (its cone is the only picture of what it covers): two edges, as long as the dish's range or the distance to the target, whichever
         /// is shorter, spread across <see cref="_coneUp"/>. With <paramref name="potential"/>, a
-        /// network dish with no member draws chevrons toward each member.
+        /// network dish with no member draws chevrons toward each member. With
+        /// <paramref name="linkedOnly"/> (a vessel outside the scope at an end of a drawn link), only
+        /// the cones of dishes that carry a drawn link, a body target's included.
         /// </summary>
-        private void DrawDishes(DishNode node, bool cones, TargetShow targets, bool potential)
+        private void DrawDishes(DishNode node, bool cones, TargetShow targets, bool potential, bool linkedOnly = false)
         {
             if (node.Vessel == null) return;
             Vector3d from = node.Vessel.GetWorldPos3D();
@@ -317,7 +334,7 @@ namespace DishNet.MapUI
                 }
 
                 if (!cones || (direct != null && dish.CosHalfAngle > NarrowCone)) continue;
-                if (direct != null && !targetLine && !ConeCarriesDrawnLink(node, dish)) continue;
+                if ((direct != null || linkedOnly) && !targetLine && !ConeCarriesDrawnLink(node, dish)) continue;
                 Vector3d side = Vector3d.Cross(direction, _coneUp);
                 if (side.sqrMagnitude < 1e-6) side = Vector3d.Cross(direction, Vector3d.right);
                 side = side.normalized;

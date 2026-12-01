@@ -422,10 +422,12 @@ namespace DishNet.Network
         }
 
         /// <summary>
-        /// Points every network-targeting dish at one member (§4, "Networks"): the member it aimed at
-        /// last while it can still link to it, unless it can link to another at under
-        /// <see cref="SwitchCloser"/> of that distance; otherwise the nearest member it can link to,
-        /// otherwise none. It runs at the start of <see cref="UpdateNetwork"/>, after stock has moved
+        /// Points every network-targeting dish at one member (§4, "Networks"). Members with a path
+        /// home (<see cref="ReachesHome"/>) come first: a dish never leaves one for one without, and
+        /// leaves one without for the nearest one with that it can link to. Among members alike, it
+        /// keeps the member it aimed at last while it can still link to it, unless it can link to
+        /// another at under <see cref="SwitchCloser"/> of that distance; otherwise it takes the
+        /// nearest member it can link to, otherwise none. It runs at the start of <see cref="UpdateNetwork"/>, after stock has moved
         /// every node and every loaded vessel has read its antennas, so an aim is judged at the same
         /// positions as the links. A member's own network dish that hasn't been aimed yet this
         /// rebuild uses its last aim, so a pair of network dishes settles within a rebuild or two.
@@ -468,26 +470,31 @@ namespace DishNet.Network
                     if (_members.TryGetValue(dish.Target.Id, out List<DishNode> members))
                     {
                         // The member from last time, while it can still link, unless another is
-                        // well under its distance.
+                        // well under its distance, or reaches home when it doesn't.
                         DishNode kept = null;
                         double nearest = double.MaxValue;
+                        bool aimHome = false;
                         if (_aims.TryGetValue(dish.Key, out Guid last) && _vesselNodes.TryGetValue(last, out CommNode lastNode)
                             && lastNode is DishNode lastMember && lastMember.NetworkId == dish.Target.Id && lastMember != node && CheckAim(node, d, lastMember) == AimCheck.Links)
                         {
                             kept = lastMember;
                             dish.Aim = lastMember;
                             nearest = Distance(node, lastMember) * SwitchCloser;
+                            aimHome = ReachesHome(lastMember);
                         }
                         foreach (DishNode member in members)
                         {
                             if (member == node || member == kept) continue;
+                            bool home = ReachesHome(member);
+                            if (aimHome && !home) continue; // never trade a member that reaches home for one that doesn't
                             double distance = Distance(node, member);
-                            if (!(distance < nearest)) continue;
+                            if (home == aimHome && !(distance < nearest)) continue;
                             AimCheck check = CheckAim(node, d, member);
                             if (check == AimCheck.Links)
                             {
                                 nearest = distance;
                                 dish.Aim = member;
+                                aimHome = home;
                             }
                             else if (dish.Aim == null) _tried.Add(new Candidate { Member = member, Blocked = check == AimCheck.Blocked });
                         }
@@ -523,6 +530,12 @@ namespace DishNet.Network
             }
             return used.Count;
         }
+
+        /// <summary>
+        /// Whether a member had a path home at the last network update (its vessel's
+        /// <c>connection.IsConnected</c>): the aim is chosen before this update's paths exist.
+        /// </summary>
+        private static bool ReachesHome(DishNode member) => member.Vessel?.connection?.IsConnected ?? false;
 
         /// <summary>Logs a network dish moving to another member, or to none.</summary>
         private void LogAim(DishNode node, Dish dish, Guid before, DishNode aimed)
@@ -749,21 +762,29 @@ namespace DishNet.Network
             return cut;
         }
 
-        /// <summary>The member of <paramref name="network"/> nearest <paramref name="node"/> that <paramref name="dish"/>, aimed straight at it, would reach; null with none.</summary>
+        /// <summary>
+        /// The member of <paramref name="network"/> nearest <paramref name="node"/> that
+        /// <paramref name="dish"/>, aimed straight at it, would reach, preferring one with a path
+        /// home (<see cref="ReachesHome"/>); null with none.
+        /// </summary>
         private CommNode LikelyAim(DishNode node, Dish dish, Guid network)
         {
             if (!_members.TryGetValue(network, out List<DishNode> members)) return null;
             CommNode best = null;
             double nearest = double.MaxValue;
+            bool bestHome = false;
             foreach (DishNode member in members)
             {
                 if (member == node) continue;
+                bool home = ReachesHome(member);
+                if (bestHome && !home) continue;
                 double distance = Distance(node, member);
                 double range = BestRange(Omni(node), dish.Range, Omni(member), BestDishThatSees(member, member, node));
-                if (distance < range && distance < nearest)
+                if (distance < range && (distance < nearest || home && !bestHome))
                 {
                     nearest = distance;
                     best = member;
+                    bestHome = home;
                 }
             }
             return best;
@@ -773,7 +794,9 @@ namespace DishNet.Network
         /// A node's antennas for LightLag's signal estimate (§8, "Next contact"), in the shape
         /// <c>LightLagAPI.SetLinkModelProvider</c> reads: the omni (a vessel's with the bonus, a
         /// station's range), every link relays, and each dish's range, cone and target. A network
-        /// dish names the member it aims at now, and an active-vessel dish the focused vessel now.
+        /// dish names the member it aims at now (its cone's center), if any, and lists every
+        /// member as <c>member</c>, since it re-aims at whichever it can link to; an active-vessel
+        /// dish names the focused vessel now.
         /// Null for a node that isn't a vessel or a ground station.
         /// </summary>
         public ConfigNode LinkModel(CommNode node)
@@ -801,6 +824,9 @@ namespace DishNet.Network
                     case TargetKind.Body: if (target.Body != null) entry.AddValue("body", target.Body.bodyName); break;
                     case TargetKind.Network:
                         if ((dish.Aim ?? AimNode(dish.Key)) is DishNode aim && aim.Vessel != null) entry.AddValue("vessel", aim.Vessel.id);
+                        if (_members.TryGetValue(target.Id, out List<DishNode> members))
+                            foreach (DishNode member in members)
+                                if (member != vessel && member.Vessel != null) entry.AddValue("member", member.Vessel.id);
                         break;
                     case TargetKind.ActiveVessel:
                         if (_activeNode is DishNode active && active.Vessel != null) entry.AddValue("vessel", active.Vessel.id);
