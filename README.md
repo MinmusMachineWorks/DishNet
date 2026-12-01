@@ -47,6 +47,7 @@ In the difficulty settings, on the DishNet tab:
   - The USI Exploration Pack's RadioScience dish gets DishNet's own patch (25 Gm).
   - Breaking Ground's HG-48 gives its central station a dish while the cluster is powered (25 Gm, 0.12°, from stock's antenna power by the same tiers), default target Mission Control. A kerbal on EVA beside the station sets its target.
 - **Other contract packs:** packs written for RemoteTech's contract types work on DishNet's.
+- **Science Relay:** it offers the vessels you have a DishNet path to, with or without its "Require relay" setting. The sending vessel still needs a path home to transmit, as with stock CommNet. LightLag delays its transfers like stock's Transmit.
 
 ## Building
 
