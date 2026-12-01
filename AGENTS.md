@@ -26,7 +26,7 @@ Read these before changing anything:
 | Add or change a config under `GameData/DishNet/` | Its header comment, and `docs/DESIGN.md` §6 |
 | Change ground-station ranges or which stations exist | `GameData/DishNet/DishNet.cfg`, `docs/DESIGN.md` §7, the README |
 | Add or change a setting | `Settings.cs`, `Localization/en-us.cfg`, and the README settings table |
-| Change how DishNet hooks into LightLag | `docs/DESIGN.md` §8, and LightLag's `docs/DESIGN.md` §4 if LightLag's API changes (tell the user: MechJebRTBridge uses that API too) |
+| Change how DishNet hooks into LightLag | `docs/DESIGN.md` §8, and LightLag's `docs/DESIGN.md` §4 if LightLag's API changes (tell the user: LightLagMechJeb uses that API too) |
 | Resolve an open question or finish a milestone | `docs/DESIGN.md` (mark it decided or done and say what was chosen) |
 | Learn a non-obvious gotcha (CommNet internals, load order, another mod) | `docs/DESIGN.md` §13 |
 | Change the build, dependencies, CI, or install layout | README "Building"/"Install", `ckan/metadata.json`, and "Build" below |

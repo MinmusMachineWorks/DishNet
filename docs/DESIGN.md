@@ -12,7 +12,7 @@ Background, in the folder above this repo: `../COMMS_COMPARISON.md` (what each m
 
 - **Readable links.** A link exists when both ends are in range, and each dish involved is pointed the right way. No decibels, bands, noise or data rates. You can plan a relay network with a calculator.
 - **RemoteTech's numbers.** Its part configs (ranges, cone angles, power draw) work as they are, so nothing needs rebalancing.
-- **Built on CommNet, like RealAntennas.** It fills `vessel.connection` with stock's control path, so LightLag, MechJebRTBridge, stock's "Require Signal for Control", the signal bar, KerbNet and science transmission all keep working.
+- **Built on CommNet, like RealAntennas.** It fills `vessel.connection` with stock's control path, so LightLag, LightLagMechJeb, stock's "Require Signal for Control", the signal bar, KerbNet and science transmission all keep working.
 - **No KSPBurst.** The link rule is cheap enough to run in plain C#.
 - **LightLag's next-contact estimate works on it.** The link rule is distance plus cones, which the estimate can model (§8).
 
@@ -348,7 +348,7 @@ RemoteTech has been around since 2013, so many mods ship RT support. DishNet cou
 - **RT's own folder:** 31 config files: stock, ReStock and ReStock+, Near Future (Exploration and the probes), FASA, AIES, LLL, NovaPunch, B9, SSPX, Universal Storage 2, Procedural Probes, HGR, MarkIV, Sounding Rockets, MechJeb, Vens Stock Revamp, CactEye, VDS hull camera, RLA.
 - **CKAN:** about 50 modules declare a relation (kOS suggests RT, RO recommends it, about 10 "support" it). Most mods ship RT patches without saying so, so CKAN is a poor index.
 - **In this set:** MKS (`MKS_RT2.cfg`, the Karibou probe) and Malemute (the GeoLab antenna).
-- **C# code using `RemoteTech.API`** (21 repositories): kOS, kRPC, Kerbal Konstructs (adds its stations through `AddGroundStation`), Kerbalism, Ship Manifest, OhScrap, Kerbal Health, AGExt, Tarsier Space Tech, MechJebRTBridge, and Contract Configurator's `CC_RemoteTech`. None of these is in the set today.
+- **C# code using `RemoteTech.API`** (21 repositories): kOS, kRPC, Kerbal Konstructs (adds its stations through `AddGroundStation`), Kerbalism, Ship Manifest, OhScrap, Kerbal Health, AGExt, Tarsier Space Tech, and Contract Configurator's `CC_RemoteTech`. None of these is in the set today.
 
 **How they detect RT:**
 - **Configs:** ModuleManager treats `NEEDS[RemoteTech]` as met when any of these exist: a loaded DLL whose assembly is named `RemoteTech`, any `:FOR[RemoteTech]` in any config, or a GameData folder named `RemoteTech` (`ModListGenerator.cs`).
@@ -376,7 +376,6 @@ RemoteTech has been around since 2013, so many mods ship RT support. DishNet cou
    - **What it gets:** kOS's delay and connection checks, Kerbal Konstructs' stations, kRPC's and Kerbalism's RT support.
    - **The version must stay below 1.7** so that `CC_RemoteTech` doesn't load against it and fail. RT's contract types come from DishNet's own Contract Configurator types instead (§9).
    - **Not checked:** whether a mod that looks for `RemoteTech.Modules.ModuleRTAntenna` in that assembly finds the class if it lives in DishNet's assembly (type forwarding).
-   - **MechJebRTBridge** tries its RemoteTech backend first, so it would need to prefer LightLag when both are present.
    - Not needed for anything in the set today.
 - **CKAN:** DishNet doesn't `provide` RemoteTech. Mods that depend on RT's code (`ContractConfigurator-RemoteTech`, SETI-RemoteTech) would install and then not work.
 
@@ -498,11 +497,11 @@ A crewed base can stand in for Mission Control, so probes near it get a short de
   - `antennas(node)`: a vessel's omni (with the several-omnis bonus) and each working dish's range, cone and target, or a ground station's range as its omni; every node relays. A dish's target is a vessel id, a station name or a body name: a network dish names the member it aims at now, and an active-vessel dish the focused vessel now. Other nodes are left out.
   - `pairRange(omniA, dishA, omniB, dishB)`: `BestRange` (§3, step 3), with the range model, the clamps and the multiplier.
   LightLag moves the nodes and bodies forward and does the rest: at each moment, each end's longest dish that sees the other (the target, or inside the cone around where the target is then), the pair's range from `pairRange`, then stock's occlusion and path rules. Its steps also stop short of a cone edge, so a cone sweeping past a relay isn't skipped. **Not modelled:** a network dish switching members as things move, plasma, and power or antennas changing. With an older LightLag (no `SetLinkModelProvider`) DishNet logs a warning and the estimate stays off. RA's adapter could give the same hook, if RA is ever back.
-- **No API versioning** (decided 2026-11-27): the hooks are additions, and MechJebRTBridge's LightLag backend uses only calls that stay as they are. DishNet's CKAN relation names the first LightLag release that has the hook it needs.
+- **No API versioning** (decided 2026-11-27): the hooks are additions, and LightLagMechJeb uses only calls that stay as they are. DishNet's CKAN relation names the first LightLag release that has the hook it needs.
 - **Rules file:** `GameData/LightLag/Rules/DishNet.cfg` with the target picker's `LIGHTLAG_WINDOW` node, and a `LIGHTLAG_EXEMPTIONS` entry for the part-menu target button once it opens the picker (opening it isn't a command). The "Network:" button needs no entry: it has RT's `skip_control` category (§4).
 - **CKAN:** LightLag's `ckan/metadata.json` recommends DishNet (and suggests RealAntennas); DishNet recommends LightLag in return (§10).
 
-MechJebRTBridge needs no change, unless the RemoteTech API stand-in ships (§6, layer 3).
+LightLagMechJeb needs no change: it uses only `LightLagAPI`, never `RemoteTech.API`.
 
 ## 9. Contracts (decided 2026-11-27)
 
