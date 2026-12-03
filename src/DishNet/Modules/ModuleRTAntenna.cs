@@ -99,10 +99,13 @@ namespace DishNet.Modules
         private bool StockSwitched => _deployables.Count > 0;
 
         /// <summary>
-        /// EC per second while on. A float, as RT's is: Dynamic Battery Storage reads it by reflection
-        /// and casts it to float (docs/DESIGN.md §13).
+        /// EC per second while on. In the editor, the draw it has when on whether it's on or not, so
+        /// Dynamic Battery Storage's planner counts it as it counts a folded solar panel's output.
+        /// A float, as RT's is: Dynamic Battery Storage reads it by reflection and casts it to float
+        /// (docs/DESIGN.md §13).
         /// </summary>
-        public float Consumption => IsRTBroken || !IsRTActive ? 0f : EnergyCost;
+        public float Consumption =>
+            IsRTBroken ? 0f : IsRTActive || HighLogic.LoadedSceneIsEditor ? EnergyCost : 0f;
 
         /// <summary>
         /// The omni an unloaded vessel's antenna has, from its saved state. On a stock-switched
