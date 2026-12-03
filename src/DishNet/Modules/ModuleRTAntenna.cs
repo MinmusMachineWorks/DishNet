@@ -478,10 +478,11 @@ namespace DishNet.Modules
             _deployFx.Clear();
             _deployables.Clear();
             int[] indices = DeployFxIndices;
-            if (indices == null)
+            if (indices == null || indices.Length == 0)
             {
                 // No DeployFxModules: most mod configs (RT's own for NFE, and auto antennas) don't name
-                // one, so a stock deployable on the part is the switch, as on stock's antennas.
+                // one, so a stock deployable on the part is the switch, as on stock's antennas. Unity's
+                // copy of the prefab turns an unset array into an empty one, so empty means unset too.
                 int deployable = part.Modules.IndexOf(part.FindModuleImplementing<ModuleDeployableAntenna>());
                 if (deployable < 0) return;
                 indices = new[] { deployable };
