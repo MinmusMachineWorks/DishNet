@@ -460,12 +460,6 @@ namespace DishNet.Modules
             DishAngle = (float)tier.Angle;
             EnergyCost = (float)tier.EnergyCost;
 
-            if (DeployFxIndices == null)
-            {
-                int deployable = part.Modules.IndexOf(part.FindModuleImplementing<ModuleDeployableAntenna>());
-                if (deployable >= 0) DeployFxIndices = new[] { deployable };
-            }
-
             AutoSummary = $"{stock.antennaType} {stock.antennaPower:0.###E+0} → {tier.Summary}";
         }
 
@@ -474,7 +468,7 @@ namespace DishNet.Modules
 
         /// <summary>
         /// The animation modules named by <c>DeployFxModules</c>, by index (RemoteTech took every
-        /// scalar module on the part). A stock deployable keeps its own buttons and actions, in
+        /// scalar module on the part), or without it the part's stock <c>ModuleDeployableAntenna</c>. A stock deployable keeps its own buttons and actions, in
         /// stock's place under the part-menu section; only its status line is hidden, since this
         /// module's status covers it. Any other module's buttons and actions are hidden, so this
         /// module is the only thing that moves it.
@@ -483,8 +477,16 @@ namespace DishNet.Modules
         {
             _deployFx.Clear();
             _deployables.Clear();
-            if (DeployFxIndices == null) return;
-            foreach (int i in DeployFxIndices)
+            int[] indices = DeployFxIndices;
+            if (indices == null)
+            {
+                // No DeployFxModules: most mod configs (RT's own for NFE, and auto antennas) don't name
+                // one, so a stock deployable on the part is the switch, as on stock's antennas.
+                int deployable = part.Modules.IndexOf(part.FindModuleImplementing<ModuleDeployableAntenna>());
+                if (deployable < 0) return;
+                indices = new[] { deployable };
+            }
+            foreach (int i in indices)
             {
                 if (i < 0 || i >= part.Modules.Count || !(part.Modules[i] is IScalarModule fx))
                 {
