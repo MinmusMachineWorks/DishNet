@@ -44,7 +44,7 @@ namespace DishNet.Modules
         [KSPField(isPersistant = true)] public bool IsRTPowered = false;
         [KSPField(isPersistant = true)] public bool IsRTBroken = false;
         [KSPField(isPersistant = true)] public bool IsNonRetractable = false;
-        /// <summary>The dish target, kept as RemoteTech saves it (a Guid string, <see cref="DishTarget"/>); empty is the home body.</summary>
+        /// <summary>The dish target, kept as RemoteTech saves it (a Guid string, <see cref="DishTarget"/>); empty is none.</summary>
         [KSPField(isPersistant = true)] public string RTAntennaTarget = "";
 
         [KSPField(guiName = "#DishNet_Status", guiActive = true)] public string GUI_Status = "";
@@ -216,7 +216,6 @@ namespace DishNet.Modules
             Fields[nameof(GUI_DishRange)].guiActive = IsDish;
             Events[nameof(EventTarget)].guiActive = Events[nameof(EventTarget)].guiActiveEditor = IsDish;
             Fields[nameof(GUI_Target)].guiActiveUnfocused = IsDish;
-            if (IsDish && string.IsNullOrEmpty(RTAntennaTarget)) RTAntennaTarget = DishTarget.Home.ToString();
             UpdateTargetName();
             Fields[nameof(GUI_EnergyReq)].guiActive = EnergyCost > 0f;
             ModuleDishNetTransmitter.JoinGroup(this, buttons: false);

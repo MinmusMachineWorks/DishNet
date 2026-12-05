@@ -82,7 +82,7 @@ Stock's `IRangeModel` is replaced by one that returns these ranges, so stock's U
 ## 4. Dish targets
 
 A target is saved on the antenna module as a string, as in RT (`RTAntennaTarget`, a Guid; `DishTarget`):
-- **Encoding:** none is the empty Guid; the active vessel is RT's fixed Guid; a vessel is its `Vessel.id`; a body is RT's Guid made from its name; Mission Control is RT's Mission Control Guid; any other ground station gets a Guid made from its node name by the same rule; a network (DishNet's own, below) is its id from the save. So a RemoteTech save's targets read the same; RT would read a network target as an unknown vessel. An empty string, a dish never targeted, is the home body, and a dish gets the home body written in when it starts.
+- **Encoding:** none is the empty Guid; the active vessel is RT's fixed Guid; a vessel is its `Vessel.id`; a body is RT's Guid made from its name; Mission Control is RT's Mission Control Guid; any other ground station gets a Guid made from its node name by the same rule; a network (DishNet's own, below) is its id from the save. So a RemoteTech save's targets read the same; RT would read a network target as an unknown vessel. An empty string, a dish never targeted, is none (decided 2026-12-04: a new dish starts with no target rather than the home body).
 
 What each kind does:
 - **Body:** the cone points at the body's center. Anything inside the cone is seen.

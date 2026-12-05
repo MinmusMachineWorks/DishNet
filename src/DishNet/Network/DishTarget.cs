@@ -32,7 +32,7 @@ namespace DishNet.Network
     /// Guid made from its node name the same way.</item>
     /// <item>A network is its id from the save (<see cref="DishNetworks"/>), which RemoteTech would
     /// read as an unknown vessel.</item>
-    /// <item>An empty string (a dish never targeted) is the home body.</item>
+    /// <item>An empty string (a dish never targeted) is none.</item>
     /// </list>
     /// </summary>
     public readonly struct DishTarget
@@ -63,16 +63,6 @@ namespace DishNet.Network
         public static DishTarget OfStation(string name) => new DishTarget(TargetKind.Station, StationId(name), station: name);
         public static DishTarget OfNetwork(Guid id) => new DishTarget(TargetKind.Network, id);
 
-        /// <summary>The home body, the target of a dish nobody has targeted yet.</summary>
-        public static DishTarget Home
-        {
-            get
-            {
-                CelestialBody home = FlightGlobals.GetHomeBody();
-                return home != null ? OfBody(home) : None;
-            }
-        }
-
         /// <summary>The string saved in <c>RTAntennaTarget</c>.</summary>
         public override string ToString() => Id.ToString();
 
@@ -81,7 +71,7 @@ namespace DishNet.Network
         /// <summary>Reads a saved target. Anything that isn't a Guid is no target.</summary>
         public static DishTarget Parse(string saved)
         {
-            if (string.IsNullOrEmpty(saved)) return Home;
+            if (string.IsNullOrEmpty(saved)) return None;
             if (Parsed.TryGetValue(saved, out DishTarget known) && (known.Kind != TargetKind.Station || Stations.Has(known.Station))) return known;
             DishTarget target;
             if (!TryParseGuid(saved, out Guid id) || id == Guid.Empty) target = None;
